@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { pathKey, type ReadingSession } from "./reading-state.ts";
 import type { StoredReadingSession } from "./state-store.ts";
 import { epubRange } from "./epub-state.ts";
@@ -126,12 +127,12 @@ export function aggregateReadingSessions(sessions: StoredReadingSession[], merge
 }
 
 export function formatDuration(durationMs: number): string {
-  if (durationMs <= 0) return "0 分钟";
+  if (durationMs <= 0) return t("0 分钟");
   const minutes = Math.max(1, Math.round(durationMs / 60_000));
-  if (minutes < 60) return `${minutes} 分钟`;
+  if (minutes < 60) return t("{0} 分钟", minutes);
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`;
+  return rest ? t("{0} 小时 {1} 分钟", hours, rest) : t("{0} 小时", hours);
 }
 
 export function formatHourToken(durationMs: number): string {
@@ -161,7 +162,7 @@ export function settlementLine(summary: BookDaySummary): string {
 }
 
 export function readingRange(summary: BookDaySummary): string {
-  if (!summary.pdfPath.toLowerCase().endsWith(".epub")) return pageRange(summary).slice(1, -1).replace("-", "–") + " 页";
+  if (!summary.pdfPath.toLowerCase().endsWith(".epub")) return t("{0} 页", pageRange(summary).slice(1, -1).replace("-", "–"));
   return epubRange(summary.sessions[0]?.startLocation, summary.sessions[summary.sessions.length - 1]?.endLocation);
 }
 

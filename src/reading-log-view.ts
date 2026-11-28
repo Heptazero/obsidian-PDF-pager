@@ -1,3 +1,4 @@
+import { t, uiLocale } from "./i18n.ts";
 import { FuzzySuggestModal, ItemView, Modal, Notice, TFile, setIcon, type App, type WorkspaceLeaf } from "obsidian";
 import {
   aggregateReadingSessions, formatDuration, localDayKey, monthDays, normalizeReadingTypeName, normalizeReadingTypes,
@@ -54,21 +55,19 @@ function clock(timestamp: number): string {
 }
 
 function dayLabel(day: string): string {
-  const [, month, date] = day.split("-").map(Number);
-  const weekday = ["日", "一", "二", "三", "四", "五", "六"];
-  const value = new Date(`${day}T12:00:00`);
-  return `${month}月${date}日 · 周${weekday[value.getDay()]}`;
+  return new Intl.DateTimeFormat(uiLocale(), { month: "short", day: "numeric", weekday: "short" })
+    .format(new Date(`${day}T12:00:00`));
 }
 
 function statusLabel(status: ResolvedSummary["status"]): string {
-  if (status === "settled") return "已结算";
-  if (status === "outdated") return "需更新";
-  if (status === "unlinked") return "未关联";
-  return "未结算";
+  if (status === "settled") return t("已结算");
+  if (status === "outdated") return t("需更新");
+  if (status === "unlinked") return t("未关联");
+  return t("未结算");
 }
 
 function typeLabel(type: string): string {
-  if (type === UNCLASSIFIED_READING_TYPE) return "未分类";
+  if (type === UNCLASSIFIED_READING_TYPE) return t("未分类");
   return type;
 }
 
@@ -77,7 +76,7 @@ class NoteSuggestModal extends FuzzySuggestModal<TFile> {
 
   constructor(app: App, private pdfPath: string, private onChoose: (note: TFile) => void) {
     super(app);
-    this.setPlaceholder(`为 ${fileName(pdfPath)} 选择书籍笔记`);
+    this.setPlaceholder(t("为 {0} 选择书籍笔记", fileName(pdfPath)));
     this.files = app.vault.getMarkdownFiles().sort((a, b) => {
       const aBook = a.path.startsWith("20_self/25_record/") ? 0 : 1;
       const bBook = b.path.startsWith("20_self/25_record/") ? 0 : 1;
@@ -97,11 +96,11 @@ class TypeSuggestModal extends FuzzySuggestModal<TypeChoice> {
 
   constructor(app: App, types: string[], current: string, private choose: (choice: TypeChoice) => void) {
     super(app);
-    this.setPlaceholder("模糊搜索或选择 type");
+    this.setPlaceholder(t("模糊搜索或选择 type"));
     const ordered = [...types].sort((a, b) => {
       if (a === current) return -1;
       if (b === current) return 1;
-      return typeLabel(a).localeCompare(typeLabel(b), "zh-CN");
+      return typeLabel(a).localeCompare(typeLabel(b), uiLocale());
     });
     this.choices = [
       ...ordered.map((value): TypeChoice => ({ kind: "type", value })),
@@ -112,8 +111,8 @@ class TypeSuggestModal extends FuzzySuggestModal<TypeChoice> {
 
   getItems(): TypeChoice[] { return this.choices; }
   getItemText(choice: TypeChoice): string {
-    if (choice.kind === "clear") return "未分类  移除 type 属性";
-    if (choice.kind === "create") return "＋ 新建 type";
+    if (choice.kind === "clear") return t("未分类  移除 type 属性");
+    if (choice.kind === "create") return t("＋ 新建 type");
     return `${typeLabel(choice.value)}  ${choice.value}`;
   }
   onChooseItem(choice: TypeChoice): void { this.choose(choice); }
@@ -136,13 +135,13 @@ class TypeNameModal extends Modal {
       cls: "pdf-pager-type-name-input",
       type: "text",
       value: this.initialValue,
-      attr: { placeholder: "例如 book、paper", "aria-label": this.title, maxlength: "40" },
+      attr: { placeholder: t("例如 book、paper"), "aria-label": this.title, maxlength: "40" },
     });
     form.createDiv({ cls: "pdf-pager-type-name-help", text: this.help });
     const actions = form.createDiv("pdf-pager-type-modal-actions");
-    const cancel = actions.createEl("button", { text: "取消", attr: { type: "button" } });
+    const cancel = actions.createEl("button", { text: t("取消"), attr: { type: "button" } });
     cancel.addEventListener("click", () => this.close());
-    const save = actions.createEl("button", { cls: "mod-cta", text: "保存", attr: { type: "submit" } });
+    const save = actions.createEl("button", { cls: "mod-cta", text: t("保存"), attr: { type: "submit" } });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       save.disabled = true;
@@ -165,17 +164,17 @@ class TypeDeleteModal extends Modal {
 
   onOpen(): void {
     this.contentEl.empty();
-    this.contentEl.createEl("h3", { text: `删除“${typeLabel(this.type)}”？` });
+    this.contentEl.createEl("h3", { text: t("删除“{0}”？", typeLabel(this.type)) });
     this.contentEl.createDiv({
       cls: "pdf-pager-type-delete-message",
       text: this.noteCount > 0
-        ? `会从 ${this.noteCount} 篇已关联笔记中移除 type 属性，阅读记录不会删除。`
-        : "只会删除这个自定义类型，阅读记录不会删除。",
+        ? t("会从 {0} 篇已关联笔记中移除 type 属性，阅读记录不会删除。", this.noteCount)
+        : t("只会删除这个自定义类型，阅读记录不会删除。"),
     });
     const actions = this.contentEl.createDiv("pdf-pager-type-modal-actions");
-    const cancel = actions.createEl("button", { text: "取消" });
+    const cancel = actions.createEl("button", { text: t("取消") });
     cancel.addEventListener("click", () => this.close());
-    const remove = actions.createEl("button", { cls: "mod-warning", text: "删除" });
+    const remove = actions.createEl("button", { cls: "mod-warning", text: t("删除") });
     remove.addEventListener("click", () => {
       remove.disabled = true;
       void this.confirmDelete().then(() => this.close()).catch((error) => {
@@ -214,13 +213,13 @@ class TypeManagerModal extends Modal {
   onOpen(): void {
     this.contentEl.empty();
     this.contentEl.addClass("pdf-pager-type-manager");
-    this.contentEl.createEl("h3", { text: "管理阅读类型" });
+    this.contentEl.createEl("h3", { text: t("管理阅读类型") });
     const createRow = this.contentEl.createDiv("pdf-pager-type-create-row");
     this.inputEl = createRow.createEl("input", {
       type: "search",
-      attr: { placeholder: "搜索或输入新 type", "aria-label": "搜索或输入新 type", maxlength: "40" },
+      attr: { placeholder: t("搜索或输入新 type"), "aria-label": t("搜索或输入新 type"), maxlength: "40" },
     });
-    const addButton = createRow.createEl("button", { cls: "mod-cta", text: "新增" });
+    const addButton = createRow.createEl("button", { cls: "mod-cta", text: t("新增") });
     this.listEl = this.contentEl.createDiv("pdf-pager-type-manager-list");
     this.inputEl.addEventListener("input", () => {
       this.query = this.inputEl.value;
@@ -253,17 +252,17 @@ class TypeManagerModal extends Modal {
     this.listEl.empty();
     const matches = this.entries
       .filter((entry) => fuzzyContains(`${typeLabel(entry.value)} ${entry.value}`, this.query))
-      .sort((a, b) => typeLabel(a.value).localeCompare(typeLabel(b.value), "zh-CN"));
+      .sort((a, b) => typeLabel(a.value).localeCompare(typeLabel(b.value), uiLocale()));
     const existing = new Set(this.entries.map((entry) => entry.value.toLocaleLowerCase()));
     const suggestions = this.query.trim() ? this.suggestions
       .filter((value) => !existing.has(value.toLocaleLowerCase()))
       .filter((value) => fuzzyContains(value, this.query))
-      .sort((a, b) => a.localeCompare(b, "zh-CN"))
+      .sort((a, b) => a.localeCompare(b, uiLocale()))
       .slice(0, 20) : [];
     if (matches.length === 0 && suggestions.length === 0) {
       this.listEl.createDiv({
         cls: "pdf-pager-log-empty",
-        text: this.query.trim() ? "没有匹配类型；可直接新增" : "暂无已管理类型",
+        text: this.query.trim() ? t("没有匹配类型；可直接新增") : t("暂无已管理类型"),
       });
       return;
     }
@@ -271,17 +270,17 @@ class TypeManagerModal extends Modal {
       const row = this.listEl.createDiv("pdf-pager-type-manager-row");
       const label = row.createDiv("pdf-pager-type-manager-label");
       label.createSpan({ text: typeLabel(entry.value) });
-      row.createSpan({ cls: "pdf-pager-type-manager-count", text: `${entry.noteCount} 篇` });
-      const edit = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": `重命名 ${entry.value}`, title: "重命名" } });
+      row.createSpan({ cls: "pdf-pager-type-manager-count", text: t("{0} 篇", entry.noteCount) });
+      const edit = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": t("重命名 {0}", entry.value), title: t("重命名") } });
       setIcon(edit, "pencil");
       edit.addEventListener("click", () => {
-        new TypeNameModal(this.app, "重命名类型", entry.value, `会同步修改 ${entry.noteCount} 篇已关联笔记。`, async (value) => {
+        new TypeNameModal(this.app, t("重命名类型"), entry.value, t("会同步修改 {0} 篇已关联笔记。", entry.noteCount), async (value) => {
           const renamed = await this.rename(entry.value, value);
           entry.value = renamed;
           this.renderList();
         }).open();
       });
-      const remove = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": `删除 ${entry.value}`, title: "删除" } });
+      const remove = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": t("删除 {0}", entry.value), title: t("删除") } });
       setIcon(remove, "trash-2");
       remove.addEventListener("click", () => {
         new TypeDeleteModal(this.app, entry.value, entry.noteCount, async () => {
@@ -295,8 +294,8 @@ class TypeManagerModal extends Modal {
       const row = this.listEl.createDiv("pdf-pager-type-manager-row is-suggestion");
       const label = row.createDiv("pdf-pager-type-manager-label");
       label.createSpan({ text: value });
-      label.createSpan({ cls: "pdf-pager-type-manager-raw", text: "Vault 中已有" });
-      const use = row.createEl("button", { text: "添加" });
+      label.createSpan({ cls: "pdf-pager-type-manager-raw", text: t("Vault 中已有") });
+      const use = row.createEl("button", { text: t("添加") });
       use.addEventListener("click", () => {
         use.disabled = true;
         void this.add(value).then((type) => {
@@ -336,11 +335,11 @@ export class ReadingLogView extends ItemView {
   }
 
   getViewType(): string { return READING_LOG_VIEW; }
-  getDisplayText(): string { return "阅读日志"; }
+  getDisplayText(): string { return t("阅读日志"); }
   getIcon(): string { return "bar-chart-3"; }
 
   async onOpen(): Promise<void> {
-    this.addAction("refresh-cw", "刷新阅读日志", () => void this.refresh(true));
+    this.addAction("refresh-cw", t("刷新阅读日志"), () => void this.refresh(true));
     this.registerInterval(window.setInterval(() => void this.refresh(), 30_000));
     this.registerEvent(this.app.metadataCache.on("changed", () => void this.refresh(true)));
     await this.refresh();
@@ -354,7 +353,7 @@ export class ReadingLogView extends ItemView {
     root.setCssProps({ "--pdf-pager-log-mobile-bottom-padding": `${preferences.mobileLogBottomPadding}px` });
     if (!this.loaded) {
       root.empty();
-      root.createDiv({ cls: "pdf-pager-log-loading", text: "正在汇总阅读记录…" });
+      root.createDiv({ cls: "pdf-pager-log-loading", text: t("正在汇总阅读记录…") });
     }
     const sessions = await this.host.store.readingSessions();
     const configuredTypes = this.host.getReadingTypes();
@@ -382,7 +381,7 @@ export class ReadingLogView extends ItemView {
     const types = [...normalizeReadingTypes([...configuredTypes, ...discoveredTypes]), UNCLASSIFIED_READING_TYPE].sort((a, b) => {
       if (a === UNCLASSIFIED_READING_TYPE) return 1;
       if (b === UNCLASSIFIED_READING_TYPE) return -1;
-      return a.localeCompare(b, "zh-CN");
+      return a.localeCompare(b, uiLocale());
     });
     const canonicalTypes = new Map(types.map((type) => [type.toLocaleLowerCase(), type]));
     for (const item of resolved) {
@@ -395,20 +394,20 @@ export class ReadingLogView extends ItemView {
     root.empty();
     const heading = root.createDiv("pdf-pager-log-heading");
     const title = heading.createDiv();
-    title.createEl("h2", { text: "阅读日志" });
-    title.createDiv({ cls: "pdf-pager-log-subtitle", text: "阅读时自动记录，写日记时手动结算。" });
+    title.createEl("h2", { text: t("阅读日志") });
+    title.createDiv({ cls: "pdf-pager-log-subtitle", text: t("阅读时自动记录，写日记时手动结算。") });
     this.renderTypeTabs(root, types);
     const todayItems = visible.filter((item) => item.summary.day === todayKey);
     const todaySettled = todayItems.length > 0 && todayItems.every((item) => item.status === "settled");
     const settle = heading.createEl("button", {
       cls: todaySettled ? undefined : "mod-cta",
-      text: todaySettled ? "今日已结算" : todayItems.some((item) => item.status === "outdated") ? "更新今日结算" : "结算今天",
+      text: todaySettled ? t("今日已结算") : todayItems.some((item) => item.status === "outdated") ? t("更新今日结算") : t("结算今天"),
     });
     settle.disabled = todayItems.length === 0 || todaySettled;
     settle.addEventListener("click", () => void this.settle(todayKey, todayItems));
 
-    this.renderDay(root, "today", "今天", todayKey, visible, true, true);
-    this.renderDay(root, "yesterday", "昨天", yesterdayKey, visible, false, true);
+    this.renderDay(root, "today", t("今天"), todayKey, visible, true, true);
+    this.renderDay(root, "yesterday", t("昨天"), yesterdayKey, visible, false, true);
     this.renderHistory(root, yesterdayKey, visible);
     this.renderWeek(root, todayKey, visible);
     this.renderMonth(root, todayKey, visible);
@@ -418,17 +417,17 @@ export class ReadingLogView extends ItemView {
     const bar = root.createDiv("pdf-pager-log-type-bar");
     const tabs = bar.createDiv({
       cls: "pdf-pager-log-type-tabs",
-      attr: { role: "tablist", "aria-label": "按笔记 type 筛选阅读统计" },
+      attr: { role: "tablist", "aria-label": t("按笔记 type 筛选阅读统计") },
     });
     for (const type of ["*", ...types]) {
       const active = type === this.selectedType;
       const button = tabs.createEl("button", {
         cls: active ? "pdf-pager-log-type-tab is-active" : "pdf-pager-log-type-tab",
-        text: type === "*" ? "全部" : typeLabel(type),
+        text: type === "*" ? t("全部") : typeLabel(type),
         attr: {
           role: "tab",
           "aria-selected": String(active),
-          title: type === "*" ? "显示全部类型" : `type: ${type === UNCLASSIFIED_READING_TYPE ? "未设置" : type}`,
+          title: type === "*" ? t("显示全部类型") : `type: ${type === UNCLASSIFIED_READING_TYPE ? t("未设置") : type}`,
         },
       });
       button.addEventListener("click", () => {
@@ -440,7 +439,7 @@ export class ReadingLogView extends ItemView {
     }
     const manage = bar.createEl("button", {
       cls: "pdf-pager-log-type-manage clickable-icon",
-      attr: { "aria-label": "新增和管理阅读类型", title: "新增和管理类型" },
+      attr: { "aria-label": t("新增和管理阅读类型"), title: t("新增和管理类型") },
     });
     setIcon(manage, "plus");
     manage.addEventListener("click", () => this.manageTypes());
@@ -458,16 +457,16 @@ export class ReadingLogView extends ItemView {
     summaryEl.createSpan({ cls: "pdf-pager-log-section-total", text: formatDuration(dayItems.reduce((sum, item) => sum + item.summary.durationMs, 0)) });
     const body = section.createDiv("pdf-pager-log-section-body");
     const allSettled = dayItems.length > 0 && dayItems.every((item) => item.status === "settled");
-    if (allSettled) summaryEl.createSpan({ cls: "pdf-pager-log-settlement is-settled", text: "已结算" });
-    if (allowSettle && dayItems.length > 0 && label !== "今天" && !allSettled) {
+    if (allSettled) summaryEl.createSpan({ cls: "pdf-pager-log-settlement is-settled", text: t("已结算") });
+    if (allowSettle && dayItems.length > 0 && key !== "today" && !allSettled) {
       const actions = body.createDiv("pdf-pager-log-day-actions");
       const settle = actions.createEl("button", {
-        text: dayItems.some((item) => item.status === "outdated") ? `更新${label}结算` : `结算${label}`,
+        text: dayItems.some((item) => item.status === "outdated") ? t("更新{0}结算", label) : t("结算{0}", label),
       });
       settle.addEventListener("click", () => void this.settle(day, dayItems));
     }
     if (dayItems.length === 0) {
-      body.createDiv({ cls: "pdf-pager-log-empty", text: "没有阅读记录" });
+      body.createDiv({ cls: "pdf-pager-log-empty", text: t("没有阅读记录") });
       return;
     }
     const grid = body.createDiv("pdf-pager-log-grid");
@@ -484,7 +483,7 @@ export class ReadingLogView extends ItemView {
     const title = identity.createEl("button", {
       cls: "pdf-pager-log-book-title",
       text: fileName(summary.pdfPath),
-      attr: { title: `打开 ${summary.pdfPath}` },
+      attr: { title: t("打开 {0}", summary.pdfPath) },
     });
     title.addEventListener("click", () => void this.host.openPdf(summary.pdfPath));
     const metrics = heading.createDiv("pdf-pager-log-book-metrics");
@@ -494,19 +493,19 @@ export class ReadingLogView extends ItemView {
     const typeButton = card.createEl("button", {
       cls: item.type === UNCLASSIFIED_READING_TYPE ? "pdf-pager-log-book-type is-unclassified" : "pdf-pager-log-book-type",
       text: typeLabel(item.type),
-      attr: { title: note ? `选择 ${note.basename} 的 type` : "请先关联笔记" },
+      attr: { title: note ? t("选择 {0} 的 type", note.basename) : t("请先关联笔记") },
     });
     typeButton.addEventListener("click", () => {
-      if (!note) { new Notice("请先为这个 PDF 关联笔记"); return; }
+      if (!note) { new Notice(t("请先为这个 PDF 关联笔记")); return; }
       this.chooseType(note, item.type);
     });
 
     const noteRow = card.createDiv("pdf-pager-log-note-row");
-    noteRow.createSpan({ cls: "pdf-pager-log-note-label", text: "日志：" });
+    noteRow.createSpan({ cls: "pdf-pager-log-note-label", text: t("日志：") });
     const noteButton = noteRow.createEl("button", {
       cls: note ? "pdf-pager-log-note" : "pdf-pager-log-note is-unlinked",
-      text: note?.basename ?? "选择关联笔记",
-      attr: { title: note ? `打开 ${note.path} 的 ${summary.day} 日志` : "结算前需要选择书籍笔记" },
+      text: note?.basename ?? t("选择关联笔记"),
+      attr: { title: note ? t("打开 {0} 的 {1} 日志", note.path, summary.day) : t("结算前需要选择书籍笔记") },
     });
     noteButton.addEventListener("click", () => {
       if (note) void this.host.openReadingNote(note, summary.day, summary.pdfPath);
@@ -518,7 +517,7 @@ export class ReadingLogView extends ItemView {
     });
 
     const detail = card.createEl("details", { cls: "pdf-pager-log-sessions" });
-    detail.createEl("summary", { text: `${summary.sessions.length} 段记录` });
+    detail.createEl("summary", { text: t("{0} 段记录", summary.sessions.length) });
     for (const session of summary.sessions) {
       const row = detail.createDiv("pdf-pager-log-session-row");
       row.createSpan({ text: `${clock(session.startedAt)}–${clock(session.endedAt)}` });
@@ -535,8 +534,8 @@ export class ReadingLogView extends ItemView {
     section.open = this.openSections.get("history") ?? false;
     section.addEventListener("toggle", () => this.rememberSection("history", section.open));
     const summary = section.createEl("summary");
-    summary.createSpan({ text: "更早" });
-    summary.createSpan({ cls: "pdf-pager-log-section-total", text: `${days.length} 个阅读日` });
+    summary.createSpan({ text: t("更早") });
+    summary.createSpan({ cls: "pdf-pager-log-section-total", text: t("{0} 个阅读日", days.length) });
     const body = section.createDiv("pdf-pager-log-section-body pdf-pager-log-history-list");
     for (const day of days) {
       const dayItems = items.filter((item) => item.summary.day === day);
@@ -545,13 +544,13 @@ export class ReadingLogView extends ItemView {
       const group = body.createEl("details", { cls: "pdf-pager-log-history-day" });
       const groupSummary = group.createEl("summary");
       groupSummary.createSpan({ text: dayLabel(day) });
-      if (allSettled) groupSummary.createSpan({ cls: "pdf-pager-log-settlement is-settled", text: "已结算" });
+      if (allSettled) groupSummary.createSpan({ cls: "pdf-pager-log-settlement is-settled", text: t("已结算") });
       groupSummary.createSpan({ cls: "pdf-pager-log-section-total", text: formatDuration(total) });
       const content = group.createDiv("pdf-pager-log-history-day-body");
       if (!allSettled) {
         const actions = content.createDiv("pdf-pager-log-day-actions");
         const settle = actions.createEl("button", {
-          text: dayItems.some((item) => item.status === "outdated") ? "更新这一天" : "结算这一天",
+          text: dayItems.some((item) => item.status === "outdated") ? t("更新这一天") : t("结算这一天"),
         });
         settle.addEventListener("click", () => void this.settle(day, dayItems));
       }
@@ -569,10 +568,10 @@ export class ReadingLogView extends ItemView {
     section.open = this.openSections.get("week") ?? true;
     section.addEventListener("toggle", () => this.rememberSection("week", section.open));
     const summary = section.createEl("summary");
-    summary.createSpan({ text: "本周" });
+    summary.createSpan({ text: t("本周") });
     summary.createSpan({ cls: "pdf-pager-log-section-total", text: formatDuration(totals.reduce((sum, value) => sum + value, 0)) });
     const body = section.createDiv("pdf-pager-log-section-body");
-    const labels = ["一", "二", "三", "四", "五", "六", "日"];
+    const labels = days.map((day) => new Intl.DateTimeFormat(uiLocale(), { weekday: "short" }).format(new Date(`${day}T12:00:00`)));
     const elapsed = Math.max(1, days.filter((day) => day <= today).length);
     this.renderChart(body, days, totals, labels, today, items, elapsed, false);
   }
@@ -586,9 +585,9 @@ export class ReadingLogView extends ItemView {
     section.open = this.openSections.get("month") ?? false;
     section.addEventListener("toggle", () => this.rememberSection("month", section.open));
     const summary = section.createEl("summary");
-    summary.createSpan({ text: "本月" });
+    summary.createSpan({ text: t("本月") });
     const readingDays = totals.filter((value) => value > 0).length;
-    summary.createSpan({ cls: "pdf-pager-log-section-total", text: `${formatDuration(totals.reduce((sum, value) => sum + value, 0))} · 阅读 ${readingDays} 天` });
+    summary.createSpan({ cls: "pdf-pager-log-section-total", text: t("{0} · 阅读 {1} 天", formatDuration(totals.reduce((sum, value) => sum + value, 0)), readingDays) });
     const body = section.createDiv("pdf-pager-log-section-body");
     this.renderChart(body, days, totals, days.map((day) => String(Number(day.slice(-2)))), today, items, days.length, true);
   }
@@ -625,7 +624,7 @@ export class ReadingLogView extends ItemView {
     }
     const averageLine = chart.createDiv("pdf-pager-log-chart-average");
     averageLine.setCssProps({ "--pdf-pager-average-bottom": `${24 + average / max * 112}px` });
-    averageLine.createSpan({ text: `日均 ${formatDuration(average)}` });
+    averageLine.createSpan({ text: t("日均 {0}", formatDuration(average)) });
     const books = new Map<string, string>();
     for (const item of items) {
       if (days.includes(item.summary.day)) books.set(item.summary.pdfPath, fileName(item.summary.pdfPath));
@@ -654,7 +653,7 @@ export class ReadingLogView extends ItemView {
       } else if (choice.kind === "clear") {
         void this.host.setReadingNoteType(note, null).then(() => this.refresh(true));
       } else {
-        new TypeNameModal(this.app, "新增并选择类型", "", "新类型会加入顶部筛选，并写入当前笔记的 type 属性。", async (value) => {
+        new TypeNameModal(this.app, t("新增并选择类型"), "", t("新类型会加入顶部筛选，并写入当前笔记的 type 属性。"), async (value) => {
           const type = await this.host.addReadingType(value);
           await this.host.setReadingNoteType(note, type);
           await this.refresh(true);
@@ -700,7 +699,7 @@ export class ReadingLogView extends ItemView {
           type.toLocaleLowerCase() === normalized.toLocaleLowerCase()
           && type.toLocaleLowerCase() !== previous.toLocaleLowerCase()
         ));
-        if (duplicate) throw new Error(`已经存在类型“${duplicate}”`);
+        if (duplicate) throw new Error(t("已经存在类型“{0}”", duplicate));
         const notes = this.typeNotes.get(previous) ?? [];
         const next = await this.host.renameReadingType(previous, value, notes);
         if (this.selectedType === previous) {
@@ -730,11 +729,11 @@ export class ReadingLogView extends ItemView {
   private async settle(day: string, items: ResolvedSummary[]): Promise<void> {
     const result = await this.host.settleReadingDay(day, items.map((item) => item.summary.pdfPath));
     if (result.settled.length === 0 && result.unresolved.length > 0) {
-      new Notice("请先为当天的 PDF 关联书籍笔记");
+      new Notice(t("请先为当天的 PDF 关联书籍笔记"));
     } else if (result.unresolved.length > 0) {
-      new Notice(`已结算 ${result.settled.length} 本；还有 ${result.unresolved.length} 本未关联笔记`);
+      new Notice(t("已结算 {0} 本；还有 {1} 本未关联笔记", result.settled.length, result.unresolved.length));
     } else {
-      new Notice(`已结算 ${result.settled.length} 本书；之后有新记录时可再次结算更新`);
+      new Notice(t("已结算 {0} 本书；之后有新记录时可再次结算更新", result.settled.length));
     }
     await this.refresh(true);
     if (result.settled.length === 1 && result.unresolved.length === 0) await this.host.openReadingNote(result.settled[0]);

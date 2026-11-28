@@ -347,6 +347,77 @@ try {
   assert.match(await page.evaluate(() => window.openedFromLog[0]), /\.epub$/);
   assert.deepEqual(await page.evaluate(() => window.notices.filter((notice) => notice !== "已添加书签")), [], "reader notices must not hide layout errors");
   assert.deepEqual(errors, []);
+  const english = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  english.on("pageerror", (error) => errors.push(error.message));
+  await english.goto(`${origin}/?language=en`);
+  await english.evaluate(async () => {
+    window.harness.mobile();
+    window.englishPlugin = await window.harness.initializePlugin();
+    const settings = window.englishPlugin.settingsTabs[0];
+    settings.display();
+    document.body.append(settings.containerEl);
+  });
+  const settings = english.locator(".setting-item");
+  assert.ok(await settings.count() === 6, "all mobile settings are rendered");
+  assert.doesNotMatch(await settings.allTextContents().then((values) => values.join(" ")), /\p{Script=Han}/u);
+  assert.ok(await english.getByText("PDF tap-to-turn", { exact: true }).count());
+  const commands = await english.evaluate(() => window.englishPlugin.commands.map((command) => [command.id, command.name]));
+  assert.equal(commands.find(([id]) => id === "next-page")[1], "PDF: Next screen/page");
+  assert.doesNotMatch(commands.flat().join(" "), /\p{Script=Han}/u);
+  await english.evaluate(async () => {
+    const command = window.englishPlugin.commands.find((command) => command.id === "repair-epub-registration");
+    command.callback();
+    window.englishPlugin.settingsTabs[0].containerEl.remove();
+    await window.harness.open();
+  });
+  assert.equal(await english.evaluate(() => window.notices[0]), "File recognition cannot be checked in this version. Reload Pager HZ.");
+  await english.waitForFunction(() => window.harness.view.ready && !window.harness.view.reformatting);
+  await english.getByRole("button", { name: "Open reading settings", exact: true }).tap();
+  assert.doesNotMatch(await english.locator(".epub-pager-panel").innerText(), /\p{Script=Han}/u);
+  await english.getByRole("button", { name: "Table of contents", exact: true }).tap();
+  assert.equal(await english.getByLabel("Search chapters").count(), 1);
+  assert.ok(await english.locator(".epub-pager-toc-row", { hasText: "第一章" }).count(), "book chapter titles remain in the book's language");
+  await english.evaluate(() => document.querySelector(".epub-pager-toc-list").parentElement.remove());
+  await english.evaluate(() => window.harness.mountPdf(true));
+  await english.locator(".pager-reader-status").tap();
+  await english.getByRole("button", { name: "Adjust page width", exact: true }).tap();
+  assert.doesNotMatch(await english.locator(".pager-reader-panel").innerText(), /\p{Script=Han}/u);
+  assert.equal(await english.getByLabel("Minimum PDF display width").count(), 1);
+  await english.locator(".pager-reader-panel").getByRole("button", { name: "Enter focus mode", exact: true }).tap();
+  assert.equal(await english.locator(".pager-reader-panel").getByRole("button", { name: "Exit focus mode", exact: true }).count(), 1);
+  await english.getByRole("button", { name: "Bookmarks (1)", exact: true }).tap();
+  await english.getByRole("button", { name: "Delete Page 12", exact: true }).tap();
+  assert.equal(await english.getByText('Delete bookmark “Page 12”?', { exact: true }).count(), 1);
+  await english.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await english.evaluate(async () => { window.unmountPdf(); window.englishLog = await window.harness.mountEnglishLog(); });
+  for (const label of ["Reading log", "Today", "Yesterday", "Earlier", "This week", "This month"]) {
+    assert.ok(await english.getByText(label, { exact: true }).count(), label);
+  }
+  assert.doesNotMatch(await english.locator(".pdf-pager-log-view").innerText(), /\p{Script=Han}/u);
+  assert.equal(await english.locator(".pdf-pager-log-book-pages").first().textContent(), "Pages 2–5");
+  await english.getByRole("button", { name: "Add and manage reading types", exact: true }).tap();
+  assert.equal(await english.getByText("Manage reading types", { exact: true }).count(), 1);
+  assert.equal(await english.getByLabel("Search or enter a new type").count(), 1);
+  const untranslatedAttributes = await english.evaluate(() => {
+    return [...document.querySelectorAll("[aria-label], [title], [placeholder]")].flatMap((element) => {
+      return ["aria-label", "title", "placeholder"].map((name) => element.getAttribute(name) ?? "").filter((value) => /\p{Script=Han}/u.test(value));
+    });
+  });
+  assert.deepEqual(untranslatedAttributes, [], "tooltips, placeholders and accessibility labels use English");
+  assert.deepEqual(errors, []);
+  await english.screenshot({ path: "/tmp/pager-hz-english-log.png" });
+  await english.close();
+  const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  desktop.on("pageerror", (error) => errors.push(error.message));
+  await desktop.goto(`${origin}/?language=en`);
+  await desktop.evaluate(() => window.harness.open());
+  await desktop.waitForFunction(() => window.harness.view.ready && !window.harness.view.reformatting);
+  await desktop.getByRole("button", { name: "Open reading settings", exact: true }).click();
+  assert.equal(await desktop.getByRole("group", { name: "Page columns" }).count(), 1);
+  assert.equal(await desktop.getByLabel("Column gap", { exact: true }).count(), 1);
+  assert.doesNotMatch(await desktop.locator(".epub-pager-panel").innerText(), /\p{Script=Han}/u);
+  await desktop.close();
+  assert.deepEqual(errors, []);
   console.log("EPUB browser checks passed: hidden tabs, mobile auto layout, toolbar clearance, touch drag, touch tap/swipe, exact TOC anchors, pagination, font reflow, stable CFI, sync writes, chapters, bookmarks, close/reopen.");
 } finally {
   await browser?.close();

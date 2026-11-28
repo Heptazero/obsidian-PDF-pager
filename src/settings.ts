@@ -1,3 +1,4 @@
+import { t, uiLocale } from "./i18n.ts";
 import {
   AbstractInputSuggest, Notice, Platform, PluginSettingTab, Setting, normalizePath, type App, type Plugin,
 } from "obsidian";
@@ -38,14 +39,14 @@ class FolderSuggest extends AbstractInputSuggest<FolderChoice> {
       .map((folder) => folder.path)
       .filter(Boolean)
       .filter((path) => !needle || path.toLocaleLowerCase().includes(needle))
-      .sort((a, b) => a.localeCompare(b, "zh-CN"))
+      .sort((a, b) => a.localeCompare(b, uiLocale()))
       .slice(0, this.limit);
     return paths.length ? paths.map((path) => ({ path })) : [{ empty: true }];
   }
 
   renderSuggestion(choice: FolderChoice, element: HTMLElement): void {
     if ("empty" in choice) {
-      element.createDiv({ cls: "suggestion-note", text: "没有匹配目录；可直接输入新的 Vault 内路径" });
+      element.createDiv({ cls: "suggestion-note", text: t("没有匹配目录；可直接输入新的 Vault 内路径") });
       return;
     }
     element.createDiv({ text: choice.path.slice(choice.path.lastIndexOf("/") + 1) });
@@ -64,7 +65,7 @@ export function normalizeRecordFolder(value: string, fallback: string): string {
   const trimmed = value.trim().replace(/^\/+|\/+$/g, "");
   if (!trimmed) return fallback;
   if (trimmed.split("/").some((part) => part === "..") || /^[a-z]+:\/\//i.test(trimmed)) {
-    throw new Error("记录目录必须是 Vault 内的相对文件夹路径");
+    throw new Error(t("记录目录必须是 Vault 内的相对文件夹路径"));
   }
   return normalizePath(trimmed);
 }
@@ -99,8 +100,8 @@ export class PdfPagerSettingTab extends PluginSettingTab {
 
     if (Platform.isMobile) {
       new Setting(containerEl)
-        .setName("PDF 轻点左右翻页")
-        .setDesc("轻点 PDF 正文区左半边翻上一屏，右半边翻下一屏。默认关闭，方便使用点击查词。")
+        .setName(t("PDF 轻点左右翻页"))
+        .setDesc(t("轻点 PDF 正文区左半边翻上一屏，右半边翻下一屏。默认关闭，方便使用点击查词。"))
         .addToggle((toggle) => {
           toggle.setValue(settings.pdfTapPaging).onChange(async (enabled) => {
             toggle.setDisabled(true);
@@ -108,7 +109,7 @@ export class PdfPagerSettingTab extends PluginSettingTab {
               await this.controller.updatePdfTapPaging(enabled);
             } catch (error) {
               toggle.setValue(this.controller.getPdfPagerSettings().pdfTapPaging);
-              new Notice(`无法保存 PDF 翻页设置：${String(error)}`);
+              new Notice(t("无法保存 PDF 翻页设置：{0}", String(error)));
             } finally {
               toggle.setDisabled(false);
             }
@@ -117,11 +118,11 @@ export class PdfPagerSettingTab extends PluginSettingTab {
     }
 
     const folderSetting = new Setting(containerEl)
-      .setName("阅读记录目录")
-      .setDesc("Vault 内的文件夹路径。修改后会把现有记录复制过去；两台设备需设置相同路径，并让同步软件包含该目录。");
+      .setName(t("阅读记录目录"))
+      .setDesc(t("Vault 内的文件夹路径。修改后会把现有记录复制过去；两台设备需设置相同路径，并让同步软件包含该目录。"));
     folderSetting.addText((text) => {
       text.setValue(settings.recordFolder).setPlaceholder("99_assets/plugin-data/reading-records");
-      text.inputEl.setAttr("aria-label", "阅读记录文件夹路径");
+      text.inputEl.setAttr("aria-label", t("阅读记录文件夹路径"));
       const apply = async (value: string) => {
         try {
           await this.controller.updateRecordFolder(value);
@@ -138,32 +139,32 @@ export class PdfPagerSettingTab extends PluginSettingTab {
     });
 
     new Setting(containerEl)
-      .setName("无操作暂停计时")
-      .setDesc("停留在同一页且没有触控、滚动或翻页达到此时间后暂停。切到后台会立即暂停。")
+      .setName(t("无操作暂停计时"))
+      .setDesc(t("停留在同一页且没有触控、滚动或翻页达到此时间后暂停。切到后台会立即暂停。"))
       .addDropdown((dropdown) => {
         dropdown
-          .addOption("5", "5 分钟")
-          .addOption("10", "10 分钟")
-          .addOption("15", "15 分钟")
-          .addOption("30", "30 分钟")
+          .addOption("5", t("5 分钟"))
+          .addOption("10", t("10 分钟"))
+          .addOption("15", t("15 分钟"))
+          .addOption("30", t("30 分钟"))
           .setValue(String(settings.idleMinutes))
           .onChange(async (value) => {
             await this.controller.updateIdleMinutes(Number(value));
-            new Notice(`阅读计时会在无操作 ${value} 分钟后暂停`);
+            new Notice(t("阅读计时会在无操作 {0} 分钟后暂停", value));
           });
       });
 
     new Setting(containerEl)
-      .setName("相邻阅读记录合并")
-      .setDesc("同一天、同一本书的相邻记录在日志中合并显示。间隔时间不计入阅读时长，原始记录仍会保留。")
+      .setName(t("相邻阅读记录合并"))
+      .setDesc(t("同一天、同一本书的相邻记录在日志中合并显示。间隔时间不计入阅读时长，原始记录仍会保留。"))
       .addDropdown((dropdown) => {
         dropdown
-          .addOption("0", "不合并")
-          .addOption("5", "不超过 5 分钟")
-          .addOption("10", "不超过 10 分钟")
-          .addOption("15", "不超过 15 分钟")
-          .addOption("30", "不超过 30 分钟")
-          .addOption("60", "不超过 60 分钟")
+          .addOption("0", t("不合并"))
+          .addOption("5", t("不超过 5 分钟"))
+          .addOption("10", t("不超过 10 分钟"))
+          .addOption("15", t("不超过 15 分钟"))
+          .addOption("30", t("不超过 30 分钟"))
+          .addOption("60", t("不超过 60 分钟"))
           .setValue(String(settings.sessionMergeMinutes))
           .onChange(async (value) => {
             await this.controller.updateSessionMergeMinutes(Number(value));
@@ -171,19 +172,19 @@ export class PdfPagerSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("一天的结束时间")
-      .setDesc("例如 04:00：凌晨 00:00–03:59 仍计入前一天，04:00 起计入新一天。修改后只影响之后新建的阅读记录。")
+      .setName(t("一天的结束时间"))
+      .setDesc(t("例如 04:00：凌晨 00:00–03:59 仍计入前一天，04:00 起计入新一天。修改后只影响之后新建的阅读记录。"))
       .addText((text) => {
         text.setValue(formatDayEndTime(settings.dayEndMinutes));
         text.inputEl.type = "time";
         text.inputEl.step = "60";
-        text.inputEl.setAttr("aria-label", "PDF 阅读日结束时间");
+        text.inputEl.setAttr("aria-label", t("PDF 阅读日结束时间"));
         text.inputEl.addEventListener("change", () => {
           const minutes = parseDayEndTime(text.getValue());
           if (minutes === null) {
             text.inputEl.setAttribute("aria-invalid", "true");
             text.setValue(formatDayEndTime(this.controller.getPdfPagerSettings().dayEndMinutes));
-            new Notice("请输入有效的一天结束时间");
+            new Notice(t("请输入有效的一天结束时间"));
             return;
           }
           text.inputEl.removeAttribute("aria-invalid");
@@ -195,8 +196,8 @@ export class PdfPagerSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("移动端日志底部留白")
-      .setDesc("日志页底部被 Obsidian 工具栏遮挡时调大。")
+      .setName(t("移动端日志底部留白"))
+      .setDesc(t("日志页底部被 Obsidian 工具栏遮挡时调大。"))
       .addSlider((slider) => {
         let saveTimer: number | null = null;
         slider

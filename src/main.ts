@@ -1,4 +1,5 @@
-import { FileView, Notice, Platform, Plugin, TFile, TFolder, type App } from "obsidian";
+import { configureLanguage, t } from "./i18n.ts";
+import { FileView, Notice, Platform, Plugin, TFile, TFolder, getLanguage, type App } from "obsidian";
 import {
   clampPage, shouldRecordLocation, shouldRestoreProgress, type Bookmark, type ReadingSession, type ReadingState,
 } from "./reading-state";
@@ -169,7 +170,7 @@ class PagerSession implements PagerActions {
     finally { this.attaching = false; }
     if (this.disposed) return;
     if (!native) {
-      if (++this.attachFailures === 20) new Notice("无法连接到原生 PDF 阅读器；请重新打开 PDF 后重载插件");
+      if (++this.attachFailures === 20) new Notice(t("无法连接到原生 PDF 阅读器；请重新打开 PDF 后重载插件"));
       if (this.attachTimer !== null) window.clearTimeout(this.attachTimer);
       if (this.attachFailures < 20) this.attachTimer = window.setTimeout(() => void this.ensureAttached(), 250);
       return;
@@ -259,7 +260,7 @@ class PagerSession implements PagerActions {
     } catch (error) {
       this.armed = true;
       this.restoring = false;
-      new Notice(`PDF 阅读进度读取失败：${String(error)}`);
+      new Notice(t("PDF 阅读进度读取失败：{0}", String(error)));
     }
   }
 
@@ -313,7 +314,7 @@ class PagerSession implements PagerActions {
       if (this.path !== path || this.page !== page || this.position !== position || !this.isActive()) return;
       void this.plugin.store.recordProgress(path, page, position).then((state) => {
         if (this.path === path) { this.state = state; this.ui.update(this.page, this.pageCount(), state); }
-      }).catch((error) => new Notice(`PDF 阅读进度保存失败：${String(error)}`));
+      }).catch((error) => new Notice(t("PDF 阅读进度保存失败：{0}", String(error))));
     }, 550);
   }
 
@@ -372,7 +373,7 @@ class PagerSession implements PagerActions {
     this.readingLastSave = snapshot.updatedAt;
     void this.plugin.store.upsertReadingSession(path, snapshot)
       .then(() => this.plugin.refreshReadingLog())
-      .catch((error) => new Notice(`PDF 阅读时间保存失败：${String(error)}`));
+      .catch((error) => new Notice(t("PDF 阅读时间保存失败：{0}", String(error))));
   }
 
   syncReadingFocus(): void {
@@ -413,7 +414,7 @@ class PagerSession implements PagerActions {
       this.restoring = false;
       if (!this.modeErrorShown) {
         this.modeErrorShown = true;
-        new Notice("当前 Obsidian 版本无法切换 PDF 单页模式；阅读进度与书签仍可使用");
+        new Notice(t("当前 Obsidian 版本无法切换 PDF 单页模式；阅读进度与书签仍可使用"));
       }
       return;
     }
@@ -506,7 +507,7 @@ class PagerSession implements PagerActions {
     const path = this.path;
     void this.plugin.store.addBookmark(path, this.page).then((state) => {
       if (this.path === path) { this.state = state; this.ui.update(this.page, this.pageCount(), state); }
-    }).catch((error) => new Notice(`书签保存失败：${String(error)}`));
+    }).catch((error) => new Notice(t("书签保存失败：{0}", String(error))));
   }
 
   deleteBookmark(bookmark: Bookmark): void {
@@ -514,7 +515,7 @@ class PagerSession implements PagerActions {
     const path = this.path;
     void this.plugin.store.deleteBookmark(path, bookmark).then((state) => {
       if (this.path === path) { this.state = state; this.ui.update(this.page, this.pageCount(), state); }
-    }).catch((error) => new Notice(`书签删除失败：${String(error)}`));
+    }).catch((error) => new Notice(t("书签删除失败：{0}", String(error))));
   }
 
   fit(mode: "page-fit" | "page-width"): void {
@@ -545,7 +546,7 @@ class PagerSession implements PagerActions {
 
   openReadingNote(): void {
     if (this.path) void this.plugin.openReadingNoteForPdf(this.path)
-      .catch((error) => new Notice(`打开书籍日志失败：${String(error)}`));
+      .catch((error) => new Notice(t("打开书籍日志失败：{0}", String(error))));
   }
 
   openReadingLog(): void { void this.plugin.openReadingLog(); }
@@ -727,6 +728,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   get readingDayEndMinutes(): number { return this.data.dayEndMinutes; }
 
   async onload(): Promise<void> {
+    configureLanguage(getLanguage());
     const loaded: unknown = await this.loadData();
     const saved = loaded && typeof loaded === "object" ? loaded as Partial<PdfPagerSettings> : {};
     const defaultFolder = `${this.app.vault.configDir}/plugins/${this.manifest.id}/records`;
@@ -758,25 +760,25 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     this.registerView(EPUB_VIEW, (leaf) => new EpubReaderView(leaf, this));
     try { this.registerExtensions(["epub"], EPUB_VIEW); }
     catch { /* Another reader owns EPUB; the explicit Pager command remains available. */ }
-    this.addCommand({ id: "repair-epub-registration", name: "修复电子书文件识别", callback: () => {
+    this.addCommand({ id: "repair-epub-registration", name: t("修复电子书文件识别"), callback: () => {
       try {
         const status = ensureEpubRegistration(this.app, EPUB_VIEW, () => this.registerExtensions(["epub"], EPUB_VIEW));
-        if (status === "unavailable") new Notice("当前版本无法检查文件识别，请重新加载本插件");
-        else if (status === "other-reader") new Notice("电子书当前由其他阅读器识别，可用“打开电子书”选择本阅读器");
-        else new Notice("电子书文件识别已就绪，可在文件列表中打开");
-      } catch (error) { new Notice(`EPUB 文件识别恢复失败：${String(error)}`); }
+        if (status === "unavailable") new Notice(t("当前版本无法检查文件识别，请重新加载本插件"));
+        else if (status === "other-reader") new Notice(t("电子书当前由其他阅读器识别，可用“打开电子书”选择本阅读器"));
+        else new Notice(t("电子书文件识别已就绪，可在文件列表中打开"));
+      } catch (error) { new Notice(t("EPUB 文件识别恢复失败：{0}", String(error))); }
     } });
-    this.addCommand({ id: "open-epub", name: "打开电子书", callback: () => chooseEpub(this) });
-    this.addRibbonIcon("book-open", "打开电子书", () => chooseEpub(this));
+    this.addCommand({ id: "open-epub", name: t("打开电子书"), callback: () => chooseEpub(this) });
+    this.addRibbonIcon("book-open", t("打开电子书"), () => chooseEpub(this));
     for (const direction of [-1, 1] as const) {
-      this.addCommand({ id: direction === 1 ? "epub-next" : "epub-previous", name: direction === 1 ? "EPUB：下一屏" : "EPUB：上一屏",
+      this.addCommand({ id: direction === 1 ? "epub-next" : "epub-previous", name: direction === 1 ? t("EPUB：下一屏") : t("EPUB：上一屏"),
         checkCallback: (checking) => {
           const view = this.app.workspace.getActiveViewOfType(EpubReaderView);
           if (!checking) view?.turn(direction);
           return !!view;
         } });
     }
-    this.addRibbonIcon("bar-chart-3", "阅读日志", () => void this.openReadingLog());
+    this.addRibbonIcon("bar-chart-3", t("阅读日志"), () => void this.openReadingLog());
     this.app.workspace.onLayoutReady(() => this.scan());
     this.registerEvent(this.app.workspace.on("layout-change", () => this.scan()));
     this.registerEvent(this.app.workspace.on("file-open", () => window.setTimeout(() => this.scan(), 0)));
@@ -794,55 +796,55 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
       void migration.then(async () => {
         await Promise.all([...this.sessions.values()].map((session) => session.renamed(oldPath, file.path)));
         this.scan();
-      }).catch((error) => new Notice(`PDF 阅读记录迁移失败：${String(error)}`));
+      }).catch((error) => new Notice(t("PDF 阅读记录迁移失败：{0}", String(error))));
     }));
-    this.addCommand({ id: "toggle-controls", name: "PDF：显示或隐藏翻页控制", checkCallback: (checking) => {
+    this.addCommand({ id: "toggle-controls", name: t("PDF：显示或隐藏翻页控制"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.toggleBar();
       return !!session;
     } });
-    this.addCommand({ id: "toggle-focus-mode", name: "PDF：切换专注模式", checkCallback: (checking) => {
+    this.addCommand({ id: "toggle-focus-mode", name: t("PDF：切换专注模式"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.toggleFocusMode();
       return !!session;
     } });
-    this.addCommand({ id: "add-bookmark", name: "PDF：给当前页加书签", checkCallback: (checking) => {
+    this.addCommand({ id: "add-bookmark", name: t("PDF：给当前页加书签"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.addBookmark();
       return !!session;
     } });
-    this.addCommand({ id: "fit-width", name: "PDF：适合屏幕宽度", checkCallback: (checking) => {
+    this.addCommand({ id: "fit-width", name: t("PDF：适合屏幕宽度"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.fit("page-width");
       return !!session;
     } });
-    this.addCommand({ id: "fit-page", name: "PDF：适合整页", checkCallback: (checking) => {
+    this.addCommand({ id: "fit-page", name: t("PDF：适合整页"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.fit("page-fit");
       return !!session;
     } });
-    this.addCommand({ id: "previous-page", name: "PDF：上一屏/上一页", checkCallback: (checking) => {
+    this.addCommand({ id: "previous-page", name: t("PDF：上一屏/上一页"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.previous();
       return !!session;
     } });
-    this.addCommand({ id: "next-page", name: "PDF：下一屏/下一页", checkCallback: (checking) => {
+    this.addCommand({ id: "next-page", name: t("PDF：下一屏/下一页"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.next();
       return !!session;
     } });
-    this.addCommand({ id: "open-reading-log", name: "打开阅读日志", callback: () => void this.openReadingLog() });
-    this.addCommand({ id: "open-linked-reading-note", name: "PDF：打开关联书籍日志", checkCallback: (checking) => {
+    this.addCommand({ id: "open-reading-log", name: t("打开阅读日志"), callback: () => void this.openReadingLog() });
+    this.addCommand({ id: "open-linked-reading-note", name: t("PDF：打开关联书籍日志"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.openReadingNote();
       return !!session;
     } });
-    this.addCommand({ id: "settle-today", name: "结算今天的阅读", callback: () => {
+    this.addCommand({ id: "settle-today", name: t("结算今天的阅读"), callback: () => {
       const day = localDayKey(Date.now(), this.data.dayEndMinutes);
       void this.settleReadingDay(day).then((result) => {
-        if (result.unresolved.length) new Notice(`已结算 ${result.settled.length} 本；${result.unresolved.length} 本需要先关联书籍笔记`);
-        else new Notice(`已结算 ${result.settled.length} 本书`);
-      }).catch((error) => new Notice(`PDF 阅读结算失败：${String(error)}`));
+        if (result.unresolved.length) new Notice(t("已结算 {0} 本；{1} 本需要先关联书籍笔记", result.settled.length, result.unresolved.length));
+        else new Notice(t("已结算 {0} 本书", result.settled.length));
+      }).catch((error) => new Notice(t("PDF 阅读结算失败：{0}", String(error))));
     } });
   }
 
@@ -905,7 +907,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
       workspace.setActiveLeaf(leaf, { focus: true });
       if (!existing) await leaf.setViewState({ type: EPUB_VIEW, state: { file: file.path }, active: true });
     } catch (error) {
-      new Notice(`无法打开 EPUB：${String(error)}`);
+      new Notice(t("无法打开 EPUB：{0}", String(error)));
     }
   }
 
@@ -923,8 +925,8 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
 
   async addReadingType(value: string): Promise<string> {
     const type = normalizeReadingTypeName(value);
-    if (!type) throw new Error("类型名称不能为空");
-    if (type.length > 40) throw new Error("类型名称不能超过 40 个字符");
+    if (!type) throw new Error(t("类型名称不能为空"));
+    if (type.length > 40) throw new Error(t("类型名称不能超过 40 个字符"));
     const existing = this.data.readingTypes.find((item) => item.toLocaleLowerCase() === type.toLocaleLowerCase());
     if (existing) return existing;
     this.data.readingTypes.push(type);
@@ -935,7 +937,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
 
   async setReadingNoteType(note: TFile, value: string | null): Promise<void> {
     const type = value === null ? "" : normalizeReadingTypeName(value);
-    if (value !== null && !type) throw new Error("类型名称不能为空");
+    if (value !== null && !type) throw new Error(t("类型名称不能为空"));
     if (type) await this.addReadingType(type);
     await this.app.fileManager.processFrontMatter(note, (frontmatter) => {
       const properties = frontmatter as Record<string, unknown>;
@@ -947,13 +949,13 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
 
   async renameReadingType(previous: string, value: string, notes: TFile[]): Promise<string> {
     const next = normalizeReadingTypeName(value);
-    if (!next) throw new Error("类型名称不能为空");
-    if (next.length > 40) throw new Error("类型名称不能超过 40 个字符");
+    if (!next) throw new Error(t("类型名称不能为空"));
+    if (next.length > 40) throw new Error(t("类型名称不能超过 40 个字符"));
     const previousKey = previous.toLocaleLowerCase();
     const duplicate = this.data.readingTypes.find((item) => (
       item.toLocaleLowerCase() === next.toLocaleLowerCase() && item.toLocaleLowerCase() !== previousKey
     ));
-    if (duplicate) throw new Error(`已经存在类型“${duplicate}”`);
+    if (duplicate) throw new Error(t("已经存在类型“{0}”", duplicate));
     this.data.readingTypes = normalizeReadingTypes([
       ...this.data.readingTypes.map((item) => item.toLocaleLowerCase() === previousKey ? next : item),
       next,
@@ -991,24 +993,24 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     this.data.recordFolder = normalized;
     await this.saveData(this.data);
     this.refreshReadingLog();
-    new Notice(`PDF 阅读记录目录已改为 ${normalized}，已复制 ${copied} 份设备记录`);
+    new Notice(t("PDF 阅读记录目录已改为 {0}，已复制 {1} 份设备记录", normalized, copied));
   }
 
   async updateIdleMinutes(minutes: number): Promise<void> {
-    if (![5, 10, 15, 30].includes(minutes)) throw new Error("无操作暂停时间无效");
+    if (![5, 10, 15, 30].includes(minutes)) throw new Error(t("无操作暂停时间无效"));
     this.data.idleMinutes = minutes;
     await this.saveData(this.data);
   }
 
   async updateSessionMergeMinutes(minutes: number): Promise<void> {
-    if (![0, 5, 10, 15, 30, 60].includes(minutes)) throw new Error("阅读记录合并间隔无效");
+    if (![0, 5, 10, 15, 30, 60].includes(minutes)) throw new Error(t("阅读记录合并间隔无效"));
     this.data.sessionMergeMinutes = minutes;
     await this.saveData(this.data);
     this.refreshReadingLog();
   }
 
   async updateDayEndMinutes(minutes: number): Promise<void> {
-    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1439) throw new Error("阅读日结束时间无效");
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1439) throw new Error(t("阅读日结束时间无效"));
     if (minutes === this.data.dayEndMinutes) return;
     await this.flushReading();
     this.data.dayEndMinutes = minutes;
@@ -1029,7 +1031,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   }
 
   async updateMobileLogBottomPadding(pixels: number): Promise<void> {
-    if (!Number.isFinite(pixels)) throw new Error("日志底部留白无效");
+    if (!Number.isFinite(pixels)) throw new Error(t("日志底部留白无效"));
     this.data.mobileLogBottomPadding = Math.max(0, Math.min(160, Math.round(pixels / 8) * 8));
     await this.saveData(this.data);
     this.refreshReadingLog();
@@ -1106,7 +1108,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     const file = this.app.vault.getAbstractFileByPath(pdfPath);
     if (file instanceof TFile && file.extension.toLowerCase() === "epub") { await this.openEpub(file); return; }
     if (!(file instanceof TFile) || file.extension.toLowerCase() !== "pdf") {
-      new Notice("找不到这本书，文件可能已移动");
+      new Notice(t("找不到这本书，文件可能已移动"));
       return;
     }
     const workspace = this.app.workspace;
@@ -1117,14 +1119,14 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
       workspace.setActiveLeaf(leaf, { focus: true });
       if (!existing) await leaf.openFile(file, { active: true });
     } catch (error) {
-      new Notice(`无法打开 PDF：${String(error)}`);
+      new Notice(t("无法打开 PDF：{0}", String(error)));
     }
   }
 
   async openReadingNoteForPdf(pdfPath: string): Promise<void> {
     const note = await this.resolveReadingNote(pdfPath);
     if (!note) {
-      new Notice("没有找到关联书籍笔记；请先在阅读日志中关联");
+      new Notice(t("没有找到关联书籍笔记；请先在阅读日志中关联"));
       return;
     }
     await this.openReadingNote(note, localDayKey(Date.now(), this.data.dayEndMinutes), pdfPath);

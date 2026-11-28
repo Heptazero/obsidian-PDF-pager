@@ -60,6 +60,77 @@ export class Modal {
   contentEl = document.createElement("div");
   constructor(_app: unknown) { this.contentEl.style.cssText = "position:fixed;inset:12px;z-index:200;background:white"; }
   setTitle(title: string): void { this.contentEl.setAttribute("aria-label", title); }
-  open(): void { document.body.append(this.contentEl); }
+  onOpen(): void {}
+  open(): void { this.onOpen(); document.body.append(this.contentEl); }
   close(): void { this.contentEl.remove(); }
 }
+
+export function getLanguage(): string {
+  return new URLSearchParams(location.search).get("language") ?? "zh";
+}
+
+export class Plugin extends Component {
+  commands: Array<{ id: string; name: string; callback?: () => void }> = [];
+  settingsTabs: PluginSettingTab[] = [];
+  ribbons: string[] = [];
+  constructor(public app: unknown, public manifest: unknown) { super(); }
+  async loadData(): Promise<unknown> { return {}; }
+  async saveData(): Promise<void> {}
+  addCommand(command: { id: string; name: string }): void { this.commands.push(command); }
+  addSettingTab(tab: PluginSettingTab): void { this.settingsTabs.push(tab); }
+  addRibbonIcon(_icon: string, name: string): void { this.ribbons.push(name); }
+  registerView(): void {}
+  registerExtensions(): void {}
+}
+export class TFolder {}
+export class PluginSettingTab {
+  containerEl = document.createElement("div");
+  constructor(public app: unknown, public plugin: unknown) {}
+}
+export class AbstractInputSuggest {
+  limit = 0;
+  constructor(_app: unknown, _input: HTMLInputElement) {}
+}
+export function normalizePath(value: string): string { return value.replace(/\/+/g, "/"); }
+
+class TestInput {
+  constructor(public inputEl: HTMLInputElement | HTMLSelectElement) {}
+  setValue(value: string | number | boolean): this {
+    if (this.inputEl instanceof HTMLInputElement && this.inputEl.type === "checkbox") this.inputEl.checked = !!value;
+    else this.inputEl.value = String(value);
+    return this;
+  }
+  getValue(): string { return this.inputEl.value; }
+  setPlaceholder(value: string): this { this.inputEl.setAttribute("placeholder", value); return this; }
+  setDisabled(value: boolean): this { this.inputEl.disabled = value; return this; }
+  onChange(callback: (value: unknown) => void): this {
+    this.inputEl.addEventListener("change", () => callback(this.inputEl instanceof HTMLInputElement && this.inputEl.type === "checkbox" ? this.inputEl.checked : this.inputEl.value));
+    return this;
+  }
+  addOption(value: string, label: string): this {
+    this.inputEl.append(new Option(label, value)); return this;
+  }
+  setLimits(min: number, max: number, step: number): this {
+    for (const [name, value] of Object.entries({ min, max, step })) this.inputEl.setAttribute(name, String(value));
+    return this;
+  }
+}
+export class Setting {
+  settingEl: HTMLElement;
+  private nameEl: HTMLElement;
+  private descriptionEl: HTMLElement;
+  private controlEl: HTMLElement;
+  constructor(container: HTMLElement) {
+    this.settingEl = container.createDiv("setting-item");
+    this.nameEl = this.settingEl.createDiv("setting-item-name");
+    this.descriptionEl = this.settingEl.createDiv("setting-item-description");
+    this.controlEl = this.settingEl.createDiv("setting-item-control");
+  }
+  setName(value: string): this { this.nameEl.textContent = value; return this; }
+  setDesc(value: string): this { this.descriptionEl.textContent = value; return this; }
+  addText(build: (input: TestInput) => void): this { build(new TestInput(this.controlEl.createEl("input"))); return this; }
+  addToggle(build: (input: TestInput) => void): this { build(new TestInput(this.controlEl.createEl("input", { type: "checkbox" }))); return this; }
+  addDropdown(build: (input: TestInput) => void): this { build(new TestInput(this.controlEl.createEl("select"))); return this; }
+  addSlider(build: (input: TestInput) => void): this { build(new TestInput(this.controlEl.createEl("input", { type: "range" }))); return this; }
+}
+prototype.setAttr = function(this: HTMLElement, name: string, value: string) { this.setAttribute(name, value); };
