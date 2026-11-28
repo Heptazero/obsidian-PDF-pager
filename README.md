@@ -28,6 +28,10 @@ Pager HZ saves the page, in-page position, bookmarks, and reading sessions as JS
 
 Pager HZ records active reading sessions, groups nearby sessions for display, and shows today, yesterday, and this week in a foldable log view. A manual **Settle today** action writes the day's total time and page range into the linked book note under `## log`; settling again updates the same dated row.
 
+Pager HZ follows Obsidian's interface language. English and Chinese cover PDF and EPUB controls, commands, settings, bookmarks, reading logs, dialogs, and notices. Other interface languages use English.
+
+Pager HZ 跟随 Obsidian 界面语言，提供完整中英文阅读控件、命令、设置、书签、阅读日志、弹窗和提示。
+
 ## Core features
 
 ### Page-by-page reading on mobile and desktop

@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { Component, FileView, FuzzySuggestModal, Modal, Notice, Platform, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import { Book, type Contents, type Location, type NavItem, type Rendition } from "epubjs";
 import { bindReaderDrag, createPanelHeader, setFocusButton, watchReaderToolbar } from "./reader-controls";
@@ -20,8 +21,8 @@ class EpubChoiceModal<T> extends FuzzySuggestModal<T> {
 
 export function chooseEpub(plugin: PdfPagerPlugin): void {
   const files = plugin.app.vault.getFiles().filter((file) => file.extension.toLowerCase() === "epub");
-  if (!files.length) { new Notice("库中没有电子书文件"); return; }
-  new EpubChoiceModal(plugin.app, "搜索 EPUB", files, (file) => file.path,
+  if (!files.length) { new Notice(t("库中没有电子书文件")); return; }
+  new EpubChoiceModal(plugin.app, t("搜索 EPUB"), files, (file) => file.path,
     (file) => void plugin.openEpub(file)).open();
 }
 
@@ -85,7 +86,7 @@ export class EpubReaderView extends FileView {
   }
 
   getViewType(): string { return EPUB_VIEW; }
-  getDisplayText(): string { return this.file?.basename ?? "EPUB 阅读器"; }
+  getDisplayText(): string { return this.file?.basename ?? t("EPUB 阅读器"); }
   getIcon(): string { return "book-open"; }
   canAcceptExtension(extension: string): boolean { return extension.toLowerCase() === "epub"; }
 
@@ -119,15 +120,15 @@ export class EpubReaderView extends FileView {
     this.anchoredCfi = null;
     const viewport = this.contentEl.createDiv("epub-pager-viewport pager-reader-viewport");
     this.area = viewport.createDiv("epub-pager-area");
-    const message = this.area.createDiv({ cls: "epub-pager-message", text: "正在打开 EPUB…" });
+    const message = this.area.createDiv({ cls: "epub-pager-message", text: t("正在打开 EPUB…") });
     this.rail = viewport.createDiv("epub-pager-controls pager-reader-rail");
-    this.previousButton = icon(this.rail, "chevron-left", "上一屏", () => this.turn(-1));
-    this.status = this.rail.createEl("button", { text: "…", attr: { title: "阅读设置", "aria-label": "展开阅读设置", "aria-expanded": "false" } });
+    this.previousButton = icon(this.rail, "chevron-left", t("上一屏"), () => this.turn(-1));
+    this.status = this.rail.createEl("button", { text: "…", attr: { title: t("阅读设置"), "aria-label": t("展开阅读设置"), "aria-expanded": "false" } });
     this.status.addEventListener("click", () => this.togglePanel());
-    this.nextButton = icon(this.rail, "chevron-right", "下一屏", () => this.turn(1));
+    this.nextButton = icon(this.rail, "chevron-right", t("下一屏"), () => this.turn(1));
     this.panel = viewport.createDiv("epub-pager-panel pager-reader-panel");
     this.panel.hidden = true;
-    const handle = createPanelHeader(this.panel, "EPUB 阅读设置", () => this.togglePanel());
+    const handle = createPanelHeader(this.panel, t("EPUB 阅读设置"), () => this.togglePanel());
     bindReaderDrag(lifetime, viewport, this.panel, handle);
     this.panelBody = this.panel.createDiv();
     this.renderPanel();
@@ -139,7 +140,7 @@ export class EpubReaderView extends FileView {
         lifetime.registerDomEvent(this.panel, event, (event) => event.stopPropagation(), { passive: true });
       }
     }
-    this.status.setAttribute("aria-description", "长按拖动翻页控件");
+    this.status.setAttribute("aria-description", t("长按拖动翻页控件"));
     bindReaderDrag(lifetime, viewport, this.rail, this.rail, true);
     const activity = () => this.tracker?.activity();
     lifetime.registerDomEvent(this.area, "pointerdown", activity);
@@ -247,7 +248,7 @@ export class EpubReaderView extends FileView {
       await rendition.display(target).catch(async (error: unknown) => {
         if (!target) throw error;
         this.anchoredCfi = null;
-        new Notice("保存的位置已失效，尝试打开书籍开头");
+        new Notice(t("保存的位置已失效，尝试打开书籍开头"));
         await rendition.display();
       });
       if (revision !== this.revision) return;
@@ -280,8 +281,8 @@ export class EpubReaderView extends FileView {
       if (revision !== this.revision) return;
       this.ready = false;
       this.area.empty();
-      const message = this.area.createDiv({ cls: "epub-pager-message", text: `无法打开 EPUB：${String(error instanceof Error ? error.message : error)}` });
-      message.createEl("button", { text: "重试" }).addEventListener("click", () => void this.onLoadFile(file));
+      const message = this.area.createDiv({ cls: "epub-pager-message", text: t("无法打开 EPUB：{0}", String(error instanceof Error ? error.message : error)) });
+      message.createEl("button", { text: t("重试") }).addEventListener("click", () => void this.onLoadFile(file));
     }
   }
 
@@ -299,13 +300,13 @@ export class EpubReaderView extends FileView {
       : previous?.percentage ?? (value.atEnd ? 1 : estimate);
     this.location = {
       cfi, percentage: Math.max(0, Math.min(1, percentage || 0)),
-      chapter: nav?.label.trim() || `第 ${value.start.index + 1} 章`,
+      chapter: nav?.label.trim() || t("第 {0} 章", value.start.index + 1),
       ...(!this.indexReady && (!previous || previous.estimated) ? { estimated: true } : {}),
     };
     if (navigating || !this.anchoredCfi) this.anchoredCfi = this.location.cfi;
     this.tracker?.setLocation(this.location);
     this.status.textContent = `${this.location.estimated ? "≈" : ""}${(this.location.percentage * 100).toFixed(1)}%`;
-    this.status.title = `${this.location.chapter} · ${value.start.displayed.page}/${value.start.displayed.total} 屏 · 阅读设置`;
+    this.status.title = t("{0} · {1}/{2} 屏 · 阅读设置", this.location.chapter, value.start.displayed.page, value.start.displayed.total);
     this.previousButton.disabled = value.atStart;
     this.nextButton.disabled = value.atEnd;
     // Reflow/open/background views must never publish a newer reading position.
@@ -325,7 +326,7 @@ export class EpubReaderView extends FileView {
     this.tracker?.activity();
     this.moving = true;
     void (direction === 1 ? this.rendition.next() : this.rendition.prev())
-      .catch((error: unknown) => new Notice(`EPUB 翻页失败：${String(error)}`))
+      .catch((error: unknown) => new Notice(t("EPUB 翻页失败：{0}", String(error))))
       .finally(() => { this.moving = false; });
   }
 
@@ -404,7 +405,7 @@ export class EpubReaderView extends FileView {
     this.queuedLocation = null;
     if (!queued) return;
     this.pendingProgress = this.plugin.store.recordEpubProgress(queued.path, queued.location);
-    void this.pendingProgress.catch((error: unknown) => new Notice(`EPUB 进度保存失败：${String(error)}`));
+    void this.pendingProgress.catch((error: unknown) => new Notice(t("EPUB 进度保存失败：{0}", String(error))));
   }
 
   private applyMargins(): void {
@@ -497,7 +498,7 @@ export class EpubReaderView extends FileView {
       if (fontLoads.length) await Promise.all(fontLoads);
       if (this.rendition !== rendition) return;
       if (target) await rendition.display(target);
-    } catch (error) { new Notice(`EPUB 排版失败：${String(error)}`); }
+    } catch (error) { new Notice(t("EPUB 排版失败：{0}", String(error))); }
     finally {
       if (this.rendition === rendition && this.layoutTimer === null) {
         this.reformatting = false;
@@ -516,26 +517,26 @@ export class EpubReaderView extends FileView {
   private renderPanel(): void {
     this.panelBody.empty();
     const actions = this.panelBody.createDiv("pager-reader-actions");
-    icon(actions, "list-tree", "目录", () => this.openToc());
-    icon(actions, "bookmark-plus", "添加书签", () => void this.addBookmark());
-    icon(actions, "book-marked", "书签列表", () => void this.showBookmarks());
-    icon(actions, "file-text", "打开书籍日志", () => { if (this.file) void this.plugin.openReadingNoteForPdf(this.file.path); });
-    icon(actions, "bar-chart-3", "阅读日志", () => void this.plugin.openReadingLog());
-    const focus = icon(actions, "maximize-2", "进入专注模式", () => this.toggleFocusMode());
+    icon(actions, "list-tree", t("目录"), () => this.openToc());
+    icon(actions, "bookmark-plus", t("添加书签"), () => void this.addBookmark());
+    icon(actions, "book-marked", t("书签列表"), () => void this.showBookmarks());
+    icon(actions, "file-text", t("打开书籍日志"), () => { if (this.file) void this.plugin.openReadingNoteForPdf(this.file.path); });
+    icon(actions, "bar-chart-3", t("阅读日志"), () => void this.plugin.openReadingLog());
+    const focus = icon(actions, "maximize-2", t("进入专注模式"), () => this.toggleFocusMode());
     setFocusButton(focus, this.focus);
     if (!Platform.isMobile) {
-      const spreads = this.panelBody.createDiv({ cls: "epub-pager-fonts", attr: { role: "group", "aria-label": "页面栏数" } });
-      for (const [value, label] of [["auto", "自动"], ["single", "单栏"], ["double", "双栏"]] as const) {
+      const spreads = this.panelBody.createDiv({ cls: "epub-pager-fonts", attr: { role: "group", "aria-label": t("页面栏数") } });
+      for (const [value, label] of [["auto", t("自动")], ["single", t("单栏")], ["double", t("双栏")]] as const) {
         const choice = spreads.createEl("button", { text: label, attr: { "aria-label": label, "aria-pressed": String(this.preferences.spread === value) } });
         choice.addEventListener("click", () => { this.preferences.spread = value; this.savePreferences(); this.renderPanel(); });
       }
     }
     const options: Array<[keyof Omit<EpubPreferences, "font" | "spread">, string, number, number, number]> = [
-      ["fontSize", "字号", 12, 40, 1], ["lineHeight", "行距", 1.1, 2.5, 0.1],
-      ["paragraphGap", "段间距", 0, 2, 0.1], ["marginX", "左右边距", 0, 64, 2],
-      ["marginTop", "顶部留白", 0, 64, 2], ["marginBottom", "底部留白", 0, 64, 2],
+      ["fontSize", t("字号"), 12, 40, 1], ["lineHeight", t("行距"), 1.1, 2.5, 0.1],
+      ["paragraphGap", t("段间距"), 0, 2, 0.1], ["marginX", t("左右边距"), 0, 64, 2],
+      ["marginTop", t("顶部留白"), 0, 64, 2], ["marginBottom", t("底部留白"), 0, 64, 2],
     ];
-    if (!Platform.isMobile) options.push(["columnGap", "双栏中缝", 16, 96, 2]);
+    if (!Platform.isMobile) options.push(["columnGap", t("双栏中缝"), 16, 96, 2]);
     for (const [key, label, min, max, step] of options) {
       const row = this.panelBody.createEl("label", { cls: "epub-pager-option" });
       row.createSpan({ text: label });
@@ -549,7 +550,7 @@ export class EpubReaderView extends FileView {
       });
     }
     const fonts = this.panelBody.createDiv("epub-pager-fonts");
-    for (const [value, label] of [["original", "原字体"], ["serif", Platform.isMobile ? "宋体" : "宋体类"], ["sans-serif", "黑体类"]] as const) {
+    for (const [value, label] of [["original", t("原字体")], ["serif", Platform.isMobile ? t("宋体") : t("宋体类")], ["sans-serif", t("黑体类")]] as const) {
       const choice = fonts.createEl("button", { text: label, attr: { "aria-pressed": String(this.preferences.font === value) } });
       choice.addEventListener("click", () => {
         this.preferences.font = value;
@@ -562,11 +563,11 @@ export class EpubReaderView extends FileView {
 
   private openToc(): void {
     const book = this.book;
-    if (!this.ready || !book) { new Notice("正在加载电子书"); return; }
-    if (!this.toc.length) { new Notice("这本书没有目录"); return; }
+    if (!this.ready || !book) { new Notice(t("正在加载电子书")); return; }
+    if (!this.toc.length) { new Notice(t("这本书没有目录")); return; }
     const modal = new Modal(this.app);
-    modal.setTitle("目录");
-    const search = modal.contentEl.createEl("input", { type: "search", attr: { placeholder: "搜索章节", "aria-label": "搜索章节" } });
+    modal.setTitle(t("目录"));
+    const search = modal.contentEl.createEl("input", { type: "search", attr: { placeholder: t("搜索章节"), "aria-label": t("搜索章节") } });
     const list = modal.contentEl.createDiv("epub-pager-toc-list");
     const documents = new Map<string, Promise<Document>>();
     const rows = this.toc.map(({ item, depth }) => {
@@ -637,21 +638,21 @@ export class EpubReaderView extends FileView {
       if (this.rendition !== rendition) return;
       this.navigationAnchor = target.startsWith("epubcfi(") ? target : null;
       this.navigationPending = true;
-    }).catch((error: unknown) => new Notice(`EPUB 跳转失败：${String(error)}`));
+    }).catch((error: unknown) => new Notice(t("EPUB 跳转失败：{0}", String(error))));
   }
 
   async addBookmark(): Promise<void> {
     if (!this.ready || !this.location || !this.file) return;
     await this.plugin.store.addEpubBookmark(this.file.path, this.location);
-    new Notice("已添加书签");
+    new Notice(t("已添加书签"));
   }
 
   private async showBookmarks(): Promise<void> {
     if (!this.file) return;
     const state = await this.plugin.store.load(this.file.path);
     const bookmarks = state.bookmarks.filter((item) => validEpubLocation(item.epub));
-    if (!bookmarks.length) { new Notice("还没有书签"); return; }
-    new EpubChoiceModal<Bookmark>(this.app, "搜索书签", bookmarks, (item) => item.label,
+    if (!bookmarks.length) { new Notice(t("还没有书签")); return; }
+    new EpubChoiceModal<Bookmark>(this.app, t("搜索书签"), bookmarks, (item) => item.label,
       (item) => { if (item.epub) this.jump(item.epub.cfi); }).open();
   }
 
@@ -711,7 +712,7 @@ export class EpubReaderView extends FileView {
     this.focus = false;
     this.applyFocusMode(false);
     this.plugin.syncFocusMode();
-    await tracker?.flush().catch((error: unknown) => new Notice(`EPUB 阅读时间保存失败：${String(error)}`));
+    await tracker?.flush().catch((error: unknown) => new Notice(t("EPUB 阅读时间保存失败：{0}", String(error))));
     await progress.catch(() => undefined);
   }
 

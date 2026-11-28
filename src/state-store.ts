@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { App } from "obsidian";
 import {
   mergeRecords, pathKey, type Bookmark, type DeviceRecord, type EpubLocation, type ReadingSession, type ReadingState,
@@ -243,7 +244,7 @@ export class StateStore {
 
   addBookmark(pdfPath: string, page: number): Promise<ReadingState> {
     return this.edit(pdfPath, (record, now) => {
-      const bookmark: Bookmark = { id: uid(), page, label: `第 ${page} 页`, updatedAt: now };
+      const bookmark: Bookmark = { id: uid(), page, label: t("第 {0} 页", page), updatedAt: now };
       record.bookmarks[bookmark.id] = bookmark;
     });
   }

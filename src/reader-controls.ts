@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { setIcon, type Component, type Workspace } from "obsidian";
 
 export function watchReaderToolbar(lifetime: Component, host: HTMLElement, workspace: Workspace, keepTop = false): void {
@@ -76,7 +77,7 @@ export function watchReaderToolbar(lifetime: Component, host: HTMLElement, works
 }
 
 export function setFocusButton(button: HTMLElement, focused: boolean): void {
-  const label = focused ? "退出专注模式" : "进入专注模式";
+  const label = focused ? t("退出专注模式") : t("进入专注模式");
   setIcon(button, focused ? "minimize-2" : "maximize-2");
   button.setAttribute("aria-label", label);
   button.setAttribute("aria-pressed", String(focused));
@@ -174,7 +175,7 @@ export function createPanelHeader(panel: HTMLElement, title: string, close: () =
   const icon = handle.createSpan({ attr: { "aria-hidden": "true" } });
   setIcon(icon, "grip-horizontal");
   handle.createSpan({ text: title });
-  const button = row.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": "关闭阅读设置", title: "关闭阅读设置" } });
+  const button = row.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": t("关闭阅读设置"), title: t("关闭阅读设置") } });
   setIcon(button, "x");
   button.addEventListener("click", close);
   return handle;

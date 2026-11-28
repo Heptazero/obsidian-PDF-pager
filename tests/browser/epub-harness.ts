@@ -1,10 +1,15 @@
+import { configureLanguage, t } from "../../src/i18n.ts";
 import Locations from "epubjs/src/locations.js";
 import { EpubReaderView } from "../../src/epub-view";
 import { StateStore } from "../../src/state-store";
 import { bindPdfTapPaging } from "../../src/pdf-tap-paging";
 import { PagerUi } from "../../src/pager-ui";
+import PdfPagerPlugin from "../../src/main";
+import { createReadingSession, localDayKey, shiftDay } from "../../src/reading-log";
 import { ReadingLogView } from "../../src/reading-log-view";
-import { FileView, Platform } from "./obsidian-stub";
+import { FileView, Platform, getLanguage } from "./obsidian-stub";
+
+configureLanguage(getLanguage());
 
 const storage = new Map<string, unknown>();
 const files = new Map<string, string>();
@@ -16,6 +21,9 @@ const app = {
   saveLocalStorage: (key: string, value: unknown) => storage.set(key, value),
   vault: {
     getName: () => "browser-test", configDir: ".obsidian",
+    getAllFolders: () => [],
+    getMarkdownFiles: () => [],
+    on: () => ({ off() {} }),
     readBinary: async () => (await fetch("/fixture.epub")).arrayBuffer(),
     adapter: {
       exists: async (path: string) => files.has(path) || folders.has(path) || fontFiles.has(path),
@@ -26,7 +34,13 @@ const app = {
       readBinary: async (path: string) => fontFiles.get(path),
     },
   },
+  metadataCache: {
+    on: () => ({ off() {} }),
+    getFileCache: () => ({}),
+  },
   workspace: {
+    getLeavesOfType: () => [],
+    onLayoutReady() {},
     getActiveViewOfType: () => active ? view : null,
     on: (name: string, listener: () => void) => {
       listeners.set(name, [...listeners.get(name) ?? [], listener]);
@@ -65,7 +79,9 @@ view.file = file as never;
 
 Object.assign((window as unknown as { harness: object }).harness, {
   bindPdfTapPaging,
-  async mountPdf() {
+  configureLanguage,
+  translate: t,
+  async mountPdf(withBookmark = false) {
     await view.onUnloadFile();
     view.contentEl.remove();
     const native = new FileView({ app });
@@ -78,8 +94,34 @@ Object.assign((window as unknown as { harness: object }).harness, {
       fit: noop, width: noop, openReadingNote: noop, openReadingLog: noop,
       toggleFocusMode: () => { focus = !focus; ui.setFocusMode(focus, focus); },
     });
-    ui.setFile("fixture.pdf", { bookmarks: [] }, 100);
+    const state = { bookmarks: withBookmark ? [{ id: "test", label: "Page 12", page: 12, updatedAt: 1 }] : [] };
+    ui.setFile("fixture.pdf", state, 100);
+    ui.update(12, 100, state);
     (window as unknown as { unmountPdf: () => void }).unmountPdf = () => { ui.destroy(); native.contentEl.remove(); };
+  },
+  async mountEnglishLog() {
+    const today = localDayKey();
+    const sessions = [today, shiftDay(today, -1), shiftDay(today, -3)].map((day, index) => ({
+      ...createReadingSession(String(index), day, Date.now(), 2),
+      pdfPath: "English book.pdf", deviceId: "test", durationMs: 3_900_000, endPage: 5,
+    }));
+    const logHost = {
+      app,
+      store: { readingSessions: async () => sessions },
+      getReadingTypes: () => ["Research"],
+      getReadingLogPreferences: () => ({ sessionMergeMinutes: 0, dayEndMinutes: 0, mobileLogBottomPadding: 72 }),
+      resolveReadingNote: async () => null,
+      openPdf() {},
+    };
+    const log = new ReadingLogView({ app } as never, logHost as never);
+    await log.onOpen();
+    const host = log as unknown as { manageTypes(): void };
+    return { manageTypes: () => host.manageTypes(), close: () => { log.unload(); log.contentEl.remove(); } };
+  },
+  async initializePlugin() {
+    const instance = new PdfPagerPlugin(app as never, { id: "pdf-pager-hz" } as never);
+    await instance.onload();
+    return instance;
   },
   mountLog() {
     const opened: string[] = [];
