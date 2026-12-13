@@ -62,12 +62,13 @@ class FolderSuggest extends AbstractInputSuggest<FolderChoice> {
 }
 
 export function normalizeRecordFolder(value: string, fallback: string): string {
-  const trimmed = value.trim().replace(/^\/+|\/+$/g, "");
+  const trimmed = value.trim();
   if (!trimmed) return fallback;
-  if (trimmed.split("/").some((part) => part === "..") || /^[a-z]+:\/\//i.test(trimmed)) {
+  if (/^(?:[/\\]|[a-z][a-z0-9+.-]*:|~(?:[/\\]|$))/i.test(trimmed)
+    || trimmed.split(/[/\\]/).some((part) => part === "..")) {
     throw new Error(t("记录目录必须是 Vault 内的相对文件夹路径"));
   }
-  return normalizePath(trimmed);
+  return normalizePath(trimmed.replace(/\\/g, "/").replace(/\/+$/g, ""));
 }
 
 export function formatDayEndTime(minutes: number): string {
@@ -101,7 +102,7 @@ export class PdfPagerSettingTab extends PluginSettingTab {
     if (Platform.isMobile) {
       new Setting(containerEl)
         .setName(t("PDF 轻点左右翻页"))
-        .setDesc(t("轻点 PDF 正文区左半边翻上一屏，右半边翻下一屏。默认关闭，方便使用点击查词。"))
+        .setDesc(t("轻点 PDF 阅读区左右各 40% 翻页，中间 20% 开关阅读面板。默认关闭，方便点击查词。"))
         .addToggle((toggle) => {
           toggle.setValue(settings.pdfTapPaging).onChange(async (enabled) => {
             toggle.setDisabled(true);
@@ -119,7 +120,7 @@ export class PdfPagerSettingTab extends PluginSettingTab {
 
     const folderSetting = new Setting(containerEl)
       .setName(t("阅读记录目录"))
-      .setDesc(t("Vault 内的文件夹路径。修改后会把现有记录复制过去；两台设备需设置相同路径，并让同步软件包含该目录。"));
+      .setDesc(t("相对于 Vault 根目录的文件夹路径，例如 99_assets/plugin-data/pdf-pager。整库搬迁时保留此目录和插件设置，即可继续读取记录。修改目录会复制现有记录；多设备应使用相同相对路径并同步此目录。"));
     folderSetting.addText((text) => {
       text.setValue(settings.recordFolder).setPlaceholder("99_assets/plugin-data/reading-records");
       text.inputEl.setAttr("aria-label", t("阅读记录文件夹路径"));

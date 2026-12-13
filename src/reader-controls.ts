@@ -9,16 +9,20 @@ export function watchReaderToolbar(lifetime: Component, host: HTMLElement, works
   let screenTop: number | undefined;
   let width = 0;
   let topOffset: number | undefined;
+  let dragTop: number | undefined;
   const orientation = document.defaultView?.matchMedia("(orientation: portrait)");
   let portrait = orientation?.matches;
+  let focused = false;
   const update = () => {
     const bounds = host.getBoundingClientRect();
     if (bounds.width < 1 || bounds.height < 1) return;
     if (keepTop) {
       const nextPortrait = orientation?.matches;
       const nextWidth = document.documentElement.clientWidth;
-      if (screenTop === undefined || portrait !== nextPortrait || width !== nextWidth) {
+      const nextFocused = host.classList.contains("is-focus");
+      if (screenTop === undefined || portrait !== nextPortrait || width !== nextWidth || nextFocused !== focused) {
         screenTop = bounds.top;
+        focused = nextFocused;
         width = nextWidth;
         portrait = nextPortrait;
         host.setCssProps({ "--epub-viewport-screen-top": `${screenTop}px` });
@@ -28,6 +32,11 @@ export function watchReaderToolbar(lifetime: Component, host: HTMLElement, works
         topOffset = offset;
         host.setCssProps({ "--epub-viewport-top-offset": `${offset}px` });
       }
+    }
+    const top = keepTop ? screenTop ?? bounds.top : bounds.top;
+    if (dragTop !== top) {
+      dragTop = top;
+      host.setCssProps({ "--pager-drag-min-top": `max(0px, calc(env(safe-area-inset-top, 0px) - ${top}px))` });
     }
     let covered = 0;
     for (const bar of bars) {

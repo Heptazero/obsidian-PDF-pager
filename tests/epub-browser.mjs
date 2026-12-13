@@ -13,9 +13,10 @@ const directory = await mkdtemp(path.join(tmpdir(), "pager-epub-browser-"));
 const zip = new JSZip();
 zip.file("mimetype", "application/epub+zip");
 zip.file("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
-zip.file("book.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">test</dc:identifier><dc:title>测试</dc:title><dc:language>zh</dc:language><meta property="dcterms:modified">2026-11-02T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>');
+zip.file("book.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">test</dc:identifier><dc:title>测试</dc:title><dc:language>zh</dc:language><meta property="dcterms:modified">2026-11-02T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/><item id="figure" href="maps/map.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>');
 zip.file("nav.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><ol><li><a href="a.xhtml">第一章</a><ol><li><a href="a.xhtml#p30">第一节</a></li></ol></li><li><a href="b.xhtml">第二章</a></li></ol></nav></body></html>');
-for (const chapter of ["a", "b"]) zip.file(`${chapter}.xhtml`, `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${chapter}</title><script>document.body.dataset.executed = "yes";</script><style>body { margin: 80px; } p { font-size: 14px; font-family: monospace !important; }</style></head><body><h1>${chapter}</h1>${Array.from({ length: 100 }, (_, i) => `<p id="p${i}"><span style="font-family: monospace">段落 ${chapter}-${i}：这是一段测试文字，用来验证横屏分页、字号、边距、稳定的位置和章节跳转。${"翻到下一屏仍然可以继续阅读。".repeat(5)}</span></p>`).join("")}</body></html>`);
+zip.file("maps/map.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="450" height="180"><rect width="450" height="180" fill="navy"/><circle cx="185" cy="70" r="40" fill="orange"/></svg>');
+for (const chapter of ["a", "b"]) zip.file(`${chapter}.xhtml`, `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${chapter}</title><script>document.body.dataset.executed = "yes";</script><style>body { margin: 80px; } p { font-size: 14px; font-family: monospace !important; }</style></head><body><h1>${chapter}</h1>${Array.from({ length: 100 }, (_, i) => `<p id="p${i}"><span style="font-family: monospace">段落 ${chapter}-${i}：这是一段测试文字，用来验证横屏分页、字号、边距、稳定的位置和章节跳转。${"翻到下一屏仍然可以继续阅读。".repeat(5)}</span></p>${chapter === "b" && i === 65 ? '<figure><img id="map" alt="测试地图" src="maps/map.svg" /><figcaption>地图</figcaption></figure>' : ""}`).join("")}</body></html>`);
 const fixture = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 await build({ plugins: [epubBuild], entryPoints: ["tests/browser/epub-harness.ts"], bundle: true, outfile: path.join(directory, "test.js"), platform: "browser", format: "iife", alias: { obsidian: path.resolve("tests/browser/obsidian-stub.ts") } });
 const script = await readFile(path.join(directory, "test.js"));
@@ -120,6 +121,10 @@ try {
       slider.dispatchEvent(new Event("input"));
     }, value);
   }
+  const marginTop = page.getByLabel("顶部留白", { exact: true });
+  await marginTop.evaluate((slider) => { slider.value = "0"; slider.dispatchEvent(new Event("input")); });
+  assert.equal((await page.locator(".epub-pager-area").boundingBox()).y, 36, "zero inner top margin reaches the native leaf");
+  await marginTop.evaluate((slider) => { slider.value = "16"; slider.dispatchEvent(new Event("input")); });
   const positioned = await page.locator(".epub-pager-area").boundingBox();
   assert.equal(positioned.y, 52, "the top margin is added to the native leaf origin");
   const toolbar = page.locator(".mobile-navbar");
@@ -149,6 +154,12 @@ try {
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   assert.equal(await page.locator(".epub-pager-panel.is-placed").count(), 1);
   await page.getByRole("button", { name: "关闭阅读设置" }).tap();
+  const topStart = await status.boundingBox();
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: topStart.x + topStart.width / 2, y: topStart.y + topStart.height / 2 }] });
+  await page.waitForFunction(() => document.querySelector(".epub-pager-controls.is-dragging"));
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 150, y: 38 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  assert.equal((await status.locator("..").boundingBox()).y, 36, "the rail can reach the top of the reading surface");
   await toolbar.evaluate((element) => {
     element.hidden = true;
     document.querySelector("#host").style.top = "56px";
@@ -199,11 +210,12 @@ try {
   const centerY = readingArea.y + readingArea.height / 2;
   await page.touchscreen.tap(readingArea.x + readingArea.width / 2, centerY);
   assert.equal(await status.getAttribute("aria-expanded"), "true", "center tap opens settings from inside the iframe");
-  await page.getByRole("button", { name: "关闭阅读设置" }).tap();
+  await page.touchscreen.tap(readingArea.x + readingArea.width / 2, centerY);
+  assert.equal(await status.getAttribute("aria-expanded"), "false", "center tap also closes the panel");
   const currentAnchor = () => page.evaluate(() => window.harness.view.location.cfi);
   const waitTurn = (cfi) => page.waitForFunction((before) => window.harness.view.location.cfi !== before && !window.harness.view.moving, cfi);
   const beforeTap = await currentAnchor();
-  await page.touchscreen.tap(readingArea.x + readingArea.width * 0.87, centerY);
+  await page.touchscreen.tap(readingArea.x + readingArea.width * 0.65, centerY);
   await waitTurn(beforeTap);
   const afterTap = await currentAnchor();
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 295, y: centerY }] });
@@ -224,8 +236,41 @@ try {
   }), "the exact TOC fragment is on the visible spread");
   await page.evaluate(() => window.harness.view.jump("b.xhtml"));
   await page.waitForFunction(() => window.harness.view.location.chapter === "第二章");
-  await page.evaluate(() => window.harness.view.addBookmark());
+  await status.tap();
+  await page.getByRole("button", { name: "添加书签", exact: true }).tap();
+  const marked = page.getByRole("button", { name: "取消当前书签", exact: true });
+  await marked.waitFor();
+  assert.equal(await marked.getAttribute("aria-pressed"), "true");
   assert.equal(await page.evaluate(async () => (await window.harness.store.load("fixture.epub")).bookmarks.length), 1);
+  await page.getByRole("button", { name: "书签列表", exact: true }).tap();
+  const bookmarkList = page.locator('[aria-label="书签列表"]').filter({ has: page.locator("time") });
+  await bookmarkList.locator("time").waitFor();
+  assert.equal(await bookmarkList.locator("input").count(), 0);
+  await bookmarkList.locator(".epub-pager-toc-row").tap();
+  await page.waitForFunction(() => document.querySelector(".epub-pager-panel").hidden);
+  await status.tap();
+  await marked.tap();
+  await page.getByRole("button", { name: "添加书签", exact: true }).waitFor();
+  assert.equal(await page.evaluate(async () => (await window.harness.store.load("fixture.epub")).bookmarks.length), 0);
+  await page.getByRole("button", { name: "全书图片", exact: true }).tap();
+  const tile = page.getByRole("button", { name: "测试地图", exact: true });
+  await tile.waitFor();
+  await page.waitForFunction(() => document.querySelector(".epub-pager-image-tile img")?.naturalWidth > 0);
+  await tile.tap();
+  const figure = page.frameLocator("iframe").locator("#map");
+  await figure.waitFor();
+  await page.waitForFunction(() => window.harness.view.location.cfi.includes("[map]"));
+  await figure.tap();
+  const image = page.locator(".epub-pager-image-stage img");
+  await image.waitFor();
+  const box = await image.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x - 28, y, id: 1 }, { x: x + 28, y, id: 2 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - 80, y, id: 1 }, { x: x + 80, y, id: 2 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForFunction(() => Number(document.querySelector(".epub-pager-image-stage img").style.getPropertyValue("--epub-image-scale")) > 1.5);
+  await page.getByRole("button", { name: "关闭图片预览" }).tap();
   await page.waitForTimeout(600);
   const last = await page.evaluate(async () => (await window.harness.store.load("fixture.epub")).progress.epub);
   await page.evaluate(() => window.harness.pause());
@@ -295,7 +340,7 @@ try {
     const link = surface.createEl("a", { attr: { href: "#destination" } });
     let enabled = false;
     const directions = [];
-    const unbind = window.harness.bindPdfTapPaging(surface, () => enabled, (direction) => directions.push(direction));
+    const unbind = window.harness.bindPdfTapPaging(surface, () => enabled, (direction) => directions.push(direction), () => directions.push(0));
     const finger = (target, x, id = 1) => new Touch({ identifier: id, target, clientX: x, clientY: 100 });
     const dispatch = (target, type, touches, changedTouches = touches) => {
       target.dispatchEvent(new TouchEvent(type, { bubbles: true, touches, changedTouches }));
@@ -309,6 +354,7 @@ try {
     enabled = true;
     tap(text, 100);
     tap(text, 600);
+    tap(text, surface.clientWidth / 2);
     tap(text, 10);
     tap(link, 100);
     const touch = finger(text, 100);
@@ -330,7 +376,7 @@ try {
     surface.remove();
     return directions;
   });
-  assert.deepEqual(pdfDirections, [-1, 1], "PDF tap paging respects the setting, gesture edges, links, pans, pinches, cancellations, selection, and teardown");
+  assert.deepEqual(pdfDirections, [-1, 1, 0], "PDF tap paging respects the setting, gesture edges, links, pans, pinches, cancellations, selection, and teardown");
   await page.evaluate(() => window.harness.mountPdf());
   await page.locator(".pager-reader-status").tap();
   await page.getByRole("button", { name: "调整页面宽度" }).tap();
@@ -350,6 +396,18 @@ try {
   const english = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   english.on("pageerror", (error) => errors.push(error.message));
   await english.goto(`${origin}/?language=en`);
+  await english.evaluate(() => {
+    const normalize = window.harness.normalizeRecordFolder;
+    const fallback = ".obsidian/plugins/pdf-pager-hz/records";
+    if (normalize(" 99_assets/plugin-data/pdf-pager/ ", fallback) !== "99_assets/plugin-data/pdf-pager") throw Error("Relative path changed");
+    if (normalize("", fallback) !== fallback) throw Error("Default folder changed");
+    const invalid = ["/Users/name/vault/data", "C:/vault/data", "C:\\vault\\data", "\\\\server\\share", "file:///data", "https://example.com", "~/data", "../data", "data/../elsewhere", "data\\..\\elsewhere"];
+    for (const path of invalid) {
+      let rejected = false;
+      try { normalize(path, fallback); } catch { rejected = true; }
+      if (!rejected) throw Error("Absolute or escaping path accepted: " + path);
+    }
+  });
   await english.evaluate(async () => {
     window.harness.mobile();
     window.englishPlugin = await window.harness.initializePlugin();
@@ -389,6 +447,7 @@ try {
   await english.getByRole("button", { name: "Delete Page 12", exact: true }).tap();
   assert.equal(await english.getByText('Delete bookmark “Page 12”?', { exact: true }).count(), 1);
   await english.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await english.getByRole("button", { name: "Close bookmarks", exact: true }).tap();
   await english.evaluate(async () => { window.unmountPdf(); window.englishLog = await window.harness.mountEnglishLog(); });
   for (const label of ["Reading log", "Today", "Yesterday", "Earlier", "This week", "This month"]) {
     assert.ok(await english.getByText(label, { exact: true }).count(), label);
@@ -406,6 +465,12 @@ try {
   assert.deepEqual(untranslatedAttributes, [], "tooltips, placeholders and accessibility labels use English");
   assert.deepEqual(errors, []);
   await english.screenshot({ path: "/tmp/pager-hz-english-log.png" });
+  const moved = await english.evaluate(() => window.harness.exerciseFolderMoves(window.englishPlugin));
+  assert.equal(moved.root, "Library/reader-data");
+  assert.equal(moved.saved, "Library/reader-data", "a moved data folder is persisted for the next open");
+  assert.equal(moved.state.progress.page, 28);
+  assert.equal(moved.state.progress.position, 0.6);
+  assert.equal(moved.state.bookmarks[0].page, 10);
   await english.close();
   const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   desktop.on("pageerror", (error) => errors.push(error.message));
@@ -418,7 +483,7 @@ try {
   assert.doesNotMatch(await desktop.locator(".epub-pager-panel").innerText(), /\p{Script=Han}/u);
   await desktop.close();
   assert.deepEqual(errors, []);
-  console.log("EPUB browser checks passed: hidden tabs, mobile auto layout, toolbar clearance, touch drag, touch tap/swipe, exact TOC anchors, pagination, font reflow, stable CFI, sync writes, chapters, bookmarks, close/reopen.");
+  console.log("EPUB browser checks passed: hidden tabs, mobile auto layout, toolbar clearance, touch drag, touch tap/swipe, dated bookmarks, image index and pinch zoom, exact TOC anchors, pagination, font reflow, stable CFI, sync writes, chapters, bookmarks, close/reopen.");
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));
