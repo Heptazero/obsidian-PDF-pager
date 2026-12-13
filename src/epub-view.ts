@@ -82,6 +82,7 @@ export class EpubReaderView extends FileView {
   private previousButton!: HTMLButtonElement;
   private nextButton!: HTMLButtonElement;
   private progressTimer: number | null = null;
+  private canSavePosition = true;
   private layoutTimer: number | null = null;
   private pendingProgress: Promise<unknown> = Promise.resolve();
   private anchoredCfi: string | null = null;
@@ -115,6 +116,7 @@ export class EpubReaderView extends FileView {
     this.contentEl.removeClass("is-focus");
     this.focus = false;
     this.location = null;
+    this.canSavePosition = true;
     this.indexReady = false;
     this.indexPromise = null;
     this.sectionCount = 1;
@@ -137,14 +139,17 @@ export class EpubReaderView extends FileView {
     this.nextButton = icon(this.rail, "chevron-right", t("下一屏"), () => this.turn(1));
     this.panel = viewport.createDiv("epub-pager-panel pager-reader-panel");
     this.panel.hidden = true;
-    const handle = createPanelHeader(this.panel, t("EPUB 阅读设置"), () => this.togglePanel());
+    const handle = createPanelHeader(this.panel, t("EPUB 阅读设置"), () => this.togglePanel(), () => {
+      this.togglePanel();
+      this.plugin.openSettings();
+    });
     bindReaderDrag(lifetime, viewport, this.panel, handle);
     this.panelBody = this.panel.createDiv();
     this.renderPanel();
     this.applyMargins();
     if (Platform.isMobile && this.preferences.font === "serif") this.applyChineseSerif();
     if (Platform.isMobile) {
-      watchReaderToolbar(lifetime, this.contentEl, this.app.workspace, true);
+      watchReaderToolbar(lifetime, this.contentEl, this.app.workspace, this.containerEl);
       for (const event of ["touchstart", "touchmove"] as const) {
         lifetime.registerDomEvent(this.panel, event, (event) => event.stopPropagation(), { passive: true });
       }
@@ -182,7 +187,17 @@ export class EpubReaderView extends FileView {
 
   private async loadBook(file: TFile, revision: number, lifetime: Component, message: HTMLElement): Promise<void> {
     try {
-      const [data, state] = await Promise.all([this.app.vault.readBinary(file), this.plugin.store.load(file.path)]);
+      const [data, state] = await Promise.all([
+        this.app.vault.readBinary(file),
+        this.plugin.store.load(file.path).catch((error: unknown) => {
+          if (revision === this.revision) {
+            this.plugin.reportReaderIssue(t("阅读进度读取"), error);
+            this.canSavePosition = false;
+            new Notice(t("暂时无法读取 EPUB 进度。重新打开电子书可重试。"));
+          }
+          return { progress: undefined, bookmarks: [] };
+        }),
+      ]);
       if (revision !== this.revision) return;
       const book = new Book({ replacements: "blobUrl" });
       this.book = book;
@@ -235,7 +250,12 @@ export class EpubReaderView extends FileView {
           const preview = new EpubImagePreview(this.app, url, label);
           this.openReaderModal(preview);
         });
-        const removeGestures = Platform.isMobile ? this.bindPageGestures(contents.document, contents.document, contents.window?.frameElement) : undefined;
+        const removeGestures = Platform.isMobile
+          ? this.bindPageGestures(contents.document.defaultView ?? contents.document, contents.document, () => {
+            // Some WebViews don't expose window.frameElement in a sandboxed EPUB document.
+            return contents.window?.frameElement
+              ?? Array.from(this.area.querySelectorAll("iframe")).find((frame) => frame.contentDocument === contents.document);
+          }) : undefined;
         this.contentListeners.set(contents.document, () => { cleanup(); removeGestures?.(); removePreview(); });
         return styled;
       });
@@ -262,6 +282,7 @@ export class EpubReaderView extends FileView {
       this.anchoredCfi = target ?? null;
       await rendition.display(target).catch(async (error: unknown) => {
         if (!target) throw error;
+        this.plugin.reportReaderIssue(t("恢复 EPUB 阅读位置"), error);
         this.anchoredCfi = null;
         new Notice(t("保存的位置已失效，尝试打开书籍开头"));
         await rendition.display();
@@ -294,6 +315,7 @@ export class EpubReaderView extends FileView {
       }).catch(() => { /* The reader can still resume by CFI and report an estimate. */ });
     } catch (error) {
       if (revision !== this.revision) return;
+      this.plugin.reportReaderIssue(t("打开 EPUB"), error);
       this.ready = false;
       this.area.empty();
       const message = this.area.createDiv({ cls: "epub-pager-message", text: t("无法打开 EPUB：{0}", String(error instanceof Error ? error.message : error)) });
@@ -346,9 +368,11 @@ export class EpubReaderView extends FileView {
       .finally(() => { this.moving = false; });
   }
 
-  private bindPageGestures(target: Document | HTMLElement, document: Document, frame?: Element | null): () => void {
-    let press: { id: number; x: number; y: number; at: number } | null = null;
-    const viewportX = (x: number) => (frame?.getBoundingClientRect().left ?? 0) + x;
+  private bindPageGestures(
+    target: EventTarget, document: Document, findFrame?: () => Element | undefined,
+  ): () => void {
+    let press: { id: number; x: number; y: number; at: number; moved: boolean } | null = null;
+    const viewportX = (x: number) => (findFrame?.()?.getBoundingClientRect().left ?? 0) + x;
     const start = (event: TouchEvent) => {
       press = null;
       if (event.touches.length !== 1 || event.defaultPrevented || !this.ready) return;
@@ -358,7 +382,13 @@ export class EpubReaderView extends FileView {
       const touch = event.touches[0];
       const x = viewportX(touch.clientX);
       if (!outsideReaderGestureEdges(x, this.containerEl.ownerDocument)) return;
-      press = { id: touch.identifier, x: touch.clientX, y: touch.clientY, at: event.timeStamp };
+      press = { id: touch.identifier, x: touch.clientX, y: touch.clientY, at: event.timeStamp, moved: false };
+    };
+    const move = (event: TouchEvent) => {
+      if (!press) return;
+      const touch = event.touches[0];
+      if (event.touches.length !== 1 || touch.identifier !== press.id) { press = null; return; }
+      if (Math.hypot(touch.clientX - press.x, touch.clientY - press.y) >= 10) press.moved = true;
     };
     const end = (event: TouchEvent) => {
       const gesture = press;
@@ -371,7 +401,7 @@ export class EpubReaderView extends FileView {
       const duration = event.timeStamp - gesture.at;
       if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.5 && duration < 750) {
         this.turn(dx < 0 ? 1 : -1);
-      } else if (Math.hypot(dx, dy) < 10 && duration < 350) {
+      } else if (!gesture.moved && Math.hypot(dx, dy) < 10 && duration < 350) {
         const bounds = this.contentEl.getBoundingClientRect();
         const x = viewportX(touch.clientX);
         if (x < bounds.left || x >= bounds.right || !bounds.width) return;
@@ -381,14 +411,15 @@ export class EpubReaderView extends FileView {
       }
     };
     const cancel = () => { press = null; };
-    const surface: EventTarget = target;
-    surface.addEventListener("touchstart", start as EventListener, { passive: true });
-    surface.addEventListener("touchend", end as EventListener, { passive: true });
-    surface.addEventListener("touchcancel", cancel, { passive: true });
+    // Capture reaches the reader before an inline element or text tool can stop bubbling.
+    const listeners = { touchstart: start, touchmove: move, touchend: end, touchcancel: cancel, contextmenu: cancel };
+    for (const [type, listener] of Object.entries(listeners)) {
+      target.addEventListener(type, listener as EventListener, { passive: true, capture: true });
+    }
     return () => {
-      surface.removeEventListener("touchstart", start as EventListener);
-      surface.removeEventListener("touchend", end as EventListener);
-      surface.removeEventListener("touchcancel", cancel);
+      for (const [type, listener] of Object.entries(listeners)) {
+        target.removeEventListener(type, listener as EventListener, true);
+      }
     };
   }
 
@@ -408,6 +439,7 @@ export class EpubReaderView extends FileView {
   }
 
   private queueProgress(): void {
+    if (!this.canSavePosition) return;
     if (this.file && this.location) this.queuedLocation = { path: this.file.path, location: { ...this.location } };
     if (this.progressTimer !== null) window.clearTimeout(this.progressTimer);
     this.progressTimer = window.setTimeout(() => {
@@ -421,7 +453,10 @@ export class EpubReaderView extends FileView {
     this.queuedLocation = null;
     if (!queued) return;
     this.pendingProgress = this.plugin.store.recordEpubProgress(queued.path, queued.location);
-    void this.pendingProgress.catch((error: unknown) => new Notice(t("EPUB 进度保存失败：{0}", String(error))));
+    void this.pendingProgress.catch((error: unknown) => {
+      this.plugin.reportReaderIssue(t("阅读进度保存"), error);
+      new Notice(t("EPUB 进度保存失败：{0}", String(error)));
+    });
   }
 
   private applyMargins(): void {
@@ -515,7 +550,11 @@ export class EpubReaderView extends FileView {
       if (fontLoads.length) await Promise.all(fontLoads);
       if (this.rendition !== rendition) return;
       if (target) await rendition.display(target);
-    } catch (error) { new Notice(t("EPUB 排版失败：{0}", String(error))); }
+    } catch (error) {
+      if (this.rendition !== rendition) return;
+      this.plugin.reportReaderIssue(t("EPUB 排版"), error);
+      new Notice(t("EPUB 排版失败：{0}", String(error)));
+    }
     finally {
       if (this.rendition === rendition && this.layoutTimer === null) {
         this.reformatting = false;

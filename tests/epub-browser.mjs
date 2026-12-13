@@ -102,6 +102,10 @@ try {
   await page.locator('[aria-label="展开阅读设置"]').click();
   assert.equal(await page.getByRole("group", { name: "页面栏数" }).count(), 0, "mobile hides the desktop layout controls");
   assert.equal(await page.getByLabel("双栏中缝").count(), 0);
+  await page.getByRole("button", { name: "打开 Pager HZ 设置", exact: true }).tap();
+  assert.deepEqual(await page.evaluate(() => window.harness.settingEvents), ["open", "pdf-pager-hz"]);
+  assert.equal(await page.locator(".epub-pager-panel").isVisible(), false);
+  await page.locator('[aria-label="展开阅读设置"]').tap();
   const focus = page.getByRole("button", { name: "进入专注模式" });
   await focus.tap();
   assert.equal(await page.getByRole("button", { name: "退出专注模式" }).getAttribute("data-icon"), "minimize-2");
@@ -171,7 +175,47 @@ try {
   const expanded = await page.locator(".epub-pager-area").boundingBox();
   assert.equal(expanded.y, positioned.y, "toolbar collapse does not move the top margin");
   assert.equal(expanded.height - positioned.height, 56);
+  await toolbar.evaluate((element) => {
+    element.hidden = false;
+    element.className = "mobile-toolbar";
+    const wrap = document.body.createDiv();
+    wrap.append(element);
+    element.style.position = "absolute";
+    wrap.style.cssText = "position:fixed;inset:auto 0 0;height:56px;z-index:100";
+    window.harness.layoutChanged();
+  });
+  await page.waitForFunction(() => document.querySelector(".epub-pager-area").getBoundingClientRect().bottom === 326);
+  await page.locator(".mobile-toolbar").evaluate((element) => { element.parentElement.style.transform = "translateY(-140px)"; });
+  await page.waitForFunction(() => document.querySelector(".epub-pager-area").getBoundingClientRect().bottom === 382);
+  await page.locator(".mobile-toolbar").evaluate((element) => element.parentElement.remove());
+  await page.evaluate(() => window.harness.layoutChanged());
+  await page.waitForFunction(() => !window.harness.view.reformatting);
   await page.screenshot({ path: "/tmp/pager-hz-epub-mobile-spread.png" });
+  await page.evaluate(() => {
+    const host = document.querySelector("#host");
+    const header = host.createDiv("view-header");
+    header.style.cssText = "position:absolute;inset:0 0 auto;height:36px";
+    host.prepend(header);
+    window.harness.view.contentEl.style.position = "relative";
+    window.harness.view.contentEl.style.top = "54px";
+    const top = document.querySelector('[aria-label="顶部留白"]');
+    top.value = "0";
+    top.dispatchEvent(new Event("input"));
+  });
+  await page.waitForFunction(() => {
+    const header = document.querySelector(".view-header").getBoundingClientRect();
+    return Math.abs(document.querySelector(".epub-pager-area").getBoundingClientRect().top - header.bottom) < 1;
+  }, null, { timeout: 5000 });
+  await page.evaluate(() => { document.querySelector(".view-header").style.opacity = "0"; });
+  await page.waitForFunction(() => {
+    const top = document.querySelector("#host").getBoundingClientRect().top;
+    return Math.abs(document.querySelector(".epub-pager-area").getBoundingClientRect().top - top) < 1
+      && Math.abs(document.querySelector(".pager-reader-rail").getBoundingClientRect().top - top) < 1;
+  }, null, { timeout: 5000 });
+  await page.evaluate(() => {
+    document.querySelector(".view-header").remove();
+    window.harness.view.contentEl.style.top = "";
+  });
   await page.evaluate(() => { document.querySelector("#host").style.cssText = ""; window.harness.view.contentEl.style.height = ""; });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(800);
@@ -215,7 +259,39 @@ try {
   const currentAnchor = () => page.evaluate(() => window.harness.view.location.cfi);
   const waitTurn = (cfi) => page.waitForFunction((before) => window.harness.view.location.cfi !== before && !window.harness.view.moving, cfi);
   const beforeTap = await currentAnchor();
-  await page.touchscreen.tap(readingArea.x + readingArea.width * 0.65, centerY);
+  const word = await page.evaluate(() => {
+    const frame = document.querySelector("iframe");
+    const documentInBook = frame.contentDocument;
+    const outer = document.querySelector(".epub-pager-viewport").getBoundingClientRect();
+    const frameBox = frame.getBoundingClientRect();
+    const area = document.querySelector(".epub-pager-area").getBoundingClientRect();
+    const range = documentInBook.createRange();
+    for (const span of documentInBook.querySelectorAll("p span")) {
+      const node = span.firstChild;
+      if (!node || node.nodeType !== Node.TEXT_NODE) continue;
+      for (let index = 0; index < Math.min(node.length, 90); index++) {
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        const glyph = range.getBoundingClientRect();
+        const insetX = glyph.x + glyph.width / 2;
+        const insetY = glyph.y + glyph.height / 2;
+        const x = frameBox.left + insetX;
+        const y = frameBox.top + insetY;
+        if (x <= outer.left + outer.width * 0.61 || x >= area.right - 20 || y <= area.top + 10 || y >= area.bottom - 10) continue;
+        if (document.elementFromPoint(x, y) !== frame || documentInBook.elementFromPoint(insetX, insetY) !== span) continue;
+        for (const type of ["touchstart", "touchend"]) span.addEventListener(type, (event) => event.stopPropagation());
+        documentInBook.getSelection().addRange(range);
+        return { x, y };
+      }
+    }
+    return null;
+  });
+  assert.ok(word, "the test must hit a painted EPUB glyph rather than the margin");
+  await page.touchscreen.tap(word.x, word.y);
+  await page.waitForTimeout(180);
+  assert.equal(await currentAnchor(), beforeTap, "a tap with text already selected must not turn");
+  await page.locator("iframe").evaluate((frame) => frame.contentDocument.getSelection().removeAllRanges());
+  await page.touchscreen.tap(word.x, word.y);
   await waitTurn(beforeTap);
   const afterTap = await currentAnchor();
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 295, y: centerY }] });
@@ -337,6 +413,7 @@ try {
     const surface = document.body.createDiv();
     surface.style.cssText = "position:fixed;inset:0";
     const text = surface.createSpan({ text: "PDF 正文" });
+    for (const type of ["touchstart", "touchend"]) text.addEventListener(type, (event) => event.stopPropagation());
     const link = surface.createEl("a", { attr: { href: "#destination" } });
     let enabled = false;
     const directions = [];
@@ -416,7 +493,7 @@ try {
     document.body.append(settings.containerEl);
   });
   const settings = english.locator(".setting-item");
-  assert.ok(await settings.count() === 6, "all mobile settings are rendered");
+  assert.ok(await settings.count() === 7, "all mobile settings are rendered");
   assert.doesNotMatch(await settings.allTextContents().then((values) => values.join(" ")), /\p{Script=Han}/u);
   assert.ok(await english.getByText("PDF tap-to-turn", { exact: true }).count());
   const commands = await english.evaluate(() => window.englishPlugin.commands.map((command) => [command.id, command.name]));
@@ -437,6 +514,9 @@ try {
   assert.ok(await english.locator(".epub-pager-toc-row", { hasText: "第一章" }).count(), "book chapter titles remain in the book's language");
   await english.evaluate(() => document.querySelector(".epub-pager-toc-list").parentElement.remove());
   await english.evaluate(() => window.harness.mountPdf(true));
+  await english.locator(".pager-reader-status").tap();
+  await english.getByRole("button", { name: "Open Pager HZ settings", exact: true }).tap();
+  assert.deepEqual(await english.evaluate(() => window.harness.settingEvents), ["open", "pdf-pager-hz"]);
   await english.locator(".pager-reader-status").tap();
   await english.getByRole("button", { name: "Adjust page width", exact: true }).tap();
   assert.doesNotMatch(await english.locator(".pager-reader-panel").innerText(), /\p{Script=Han}/u);
@@ -472,6 +552,13 @@ try {
   assert.equal(moved.state.progress.position, 0.6);
   assert.equal(moved.state.bookmarks[0].page, 10);
   await english.close();
+  const diagnostic = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  diagnostic.on("pageerror", (error) => errors.push(error.message));
+  await diagnostic.goto(`${origin}/?language=en`);
+  await diagnostic.evaluate(() => window.harness.exerciseDiagnosticStartup());
+  await diagnostic.getByRole("button", { name: "View diagnostics", exact: true }).tap();
+  assert.match(await diagnostic.locator(".pager-reader-diagnostics").innerText(), /test-diagnostic · Reading record migration[\s\S]+Fixture records are temporarily unavailable/);
+  await diagnostic.close();
   const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   desktop.on("pageerror", (error) => errors.push(error.message));
   await desktop.goto(`${origin}/?language=en`);

@@ -3,6 +3,21 @@ import {
   AbstractInputSuggest, Notice, Platform, PluginSettingTab, Setting, normalizePath, type App, type Plugin,
 } from "obsidian";
 
+export function openPagerSettings(app: App, pluginId: string): void {
+  // Obsidian uses this settings controller for its own plugin gear buttons.
+  const setting = (app as App & { setting?: { open?: () => void; openTabById?: (id: string) => void } }).setting;
+  if (typeof setting?.open !== "function" || typeof setting.openTabById !== "function") {
+    new Notice(t("请从 Obsidian 设置中打开 Pager HZ"));
+    return;
+  }
+  try {
+    setting.open();
+    setting.openTabById(pluginId);
+  } catch {
+    new Notice(t("请从 Obsidian 设置中打开 Pager HZ"));
+  }
+}
+
 export interface PdfPagerSettings {
   version: 5;
   noteLinks: Record<string, string>;
@@ -17,6 +32,7 @@ export interface PdfPagerSettings {
 
 export interface PdfPagerSettingsController {
   getPdfPagerSettings(): PdfPagerSettings;
+  openReaderDiagnostics(): void;
   updateRecordFolder(path: string): Promise<void>;
   updateIdleMinutes(minutes: number): Promise<void>;
   updateSessionMergeMinutes(minutes: number): Promise<void>;
@@ -98,6 +114,10 @@ export class PdfPagerSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     const settings = this.controller.getPdfPagerSettings();
     containerEl.empty();
+
+    new Setting(containerEl)
+      .setName(t("阅读器诊断"))
+      .addButton((button) => button.setButtonText(t("查看诊断")).onClick(() => this.controller.openReaderDiagnostics()));
 
     if (Platform.isMobile) {
       new Setting(containerEl)

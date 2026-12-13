@@ -14,6 +14,7 @@ export interface PagerActions {
   width(factor: number): void;
   openReadingNote(): void;
   openReadingLog(): void;
+  openSettings(): void;
   toggleFocusMode(): void;
 }
 
@@ -76,7 +77,10 @@ export class PagerUi {
 
     this.panel = viewport.createDiv("pager-reader-panel");
     this.panel.hidden = true;
-    const handle = createPanelHeader(this.panel, t("PDF 阅读设置"), () => this.toggleBar());
+    const handle = createPanelHeader(this.panel, t("PDF 阅读设置"), () => this.toggleBar(), () => {
+      this.toggleBar();
+      this.actions.openSettings();
+    });
     this.resetPanelPlacement = bindReaderDrag(this.lifetime, viewport, this.panel, handle);
     for (const event of ["pointerdown", "keydown", "click"] as const) {
       this.lifetime.registerDomEvent(this.panel, event, (event) => event.stopPropagation());

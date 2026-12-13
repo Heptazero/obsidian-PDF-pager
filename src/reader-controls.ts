@@ -1,16 +1,21 @@
 import { t } from "./i18n.ts";
 import { setIcon, type Component, type Workspace } from "obsidian";
 
-export function watchReaderToolbar(lifetime: Component, host: HTMLElement, workspace: Workspace, keepTop = false): void {
+export function watchReaderToolbar(lifetime: Component, host: HTMLElement, workspace: Workspace, epubPane?: HTMLElement): void {
   const document = host.ownerDocument;
   const selector = ".mobile-navbar, .mobile-toolbar";
-  let bars: HTMLElement[] = [];
+  const keepTop = !!epubPane;
+  let header: HTMLElement | null = null;
+  let hasNativeHeader = false;
+  const view = document.defaultView;
+  const orientation = view?.matchMedia("(orientation: portrait)");
+  let frame = 0;
+  let bars: HTMLElement[] | undefined;
   let inset = -1;
   let screenTop: number | undefined;
   let width = 0;
   let topOffset: number | undefined;
   let dragTop: number | undefined;
-  const orientation = document.defaultView?.matchMedia("(orientation: portrait)");
   let portrait = orientation?.matches;
   let focused = false;
   const update = () => {
@@ -20,14 +25,23 @@ export function watchReaderToolbar(lifetime: Component, host: HTMLElement, works
       const nextPortrait = orientation?.matches;
       const nextWidth = document.documentElement.clientWidth;
       const nextFocused = host.classList.contains("is-focus");
-      if (screenTop === undefined || portrait !== nextPortrait || width !== nextWidth || nextFocused !== focused) {
-        screenTop = bounds.top;
-        focused = nextFocused;
-        width = nextWidth;
-        portrait = nextPortrait;
+      const paneTop = epubPane?.getBoundingClientRect().top ?? bounds.top;
+      const currentHeader = header;
+      const style = currentHeader ? getComputedStyle(currentHeader) : null;
+      const headerBottom = currentHeader && style?.display !== "none" && style?.visibility === "visible" && style.opacity !== "0"
+        ? currentHeader.getBoundingClientRect().bottom : paneTop;
+      const nativeTop = Math.max(paneTop, headerBottom);
+      const nextTop = hasNativeHeader ? nativeTop
+        : screenTop === undefined || portrait !== nextPortrait || width !== nextWidth || nextFocused !== focused
+          ? bounds.top : screenTop;
+      if (screenTop !== nextTop) {
+        screenTop = nextTop;
         host.setCssProps({ "--epub-viewport-screen-top": `${screenTop}px` });
       }
-      const offset = screenTop - bounds.top;
+      focused = nextFocused;
+      width = nextWidth;
+      portrait = nextPortrait;
+      const offset = nextTop - bounds.top;
       if (offset !== topOffset) {
         topOffset = offset;
         host.setCssProps({ "--epub-viewport-top-offset": `${offset}px` });
@@ -39,36 +53,50 @@ export function watchReaderToolbar(lifetime: Component, host: HTMLElement, works
       host.setCssProps({ "--pager-drag-min-top": `max(0px, calc(env(safe-area-inset-top, 0px) - ${top}px))` });
     }
     let covered = 0;
-    for (const bar of bars) {
+    for (const bar of bars ?? []) {
       const rect = bar.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0 || getComputedStyle(bar).visibility === "hidden") continue;
-      if (rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right) {
-        covered = Math.max(covered, bounds.bottom - rect.top);
-      }
+      const style = getComputedStyle(bar);
+      if (!rect.width || !rect.height || style.visibility !== "visible" || style.opacity === "0") continue;
+      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom || rect.right <= bounds.left || rect.left >= bounds.right) continue;
+      // An editor toolbar can move above the software keyboard during a view switch.
+      // Only a bar near the bottom can reserve space there for the reader.
+      if (bounds.bottom - rect.bottom > Math.max(32, rect.height / 2)) continue;
+      covered = Math.max(covered, bounds.bottom - rect.top);
     }
     covered = Math.min(Math.ceil(covered), Math.max(0, Math.floor(bounds.height) - 1));
     if (inset === covered) return;
     inset = covered;
     host.setCssProps({ "--pager-toolbar-overlap": `${inset}px` });
   };
-  const resize = new ResizeObserver(update);
-  const layoutChanges = new MutationObserver(update);
-  if (keepTop) {
-    // Obsidian can reposition the leaf without resizing its content.
-    for (let element = host.parentElement; element; element = element.parentElement) {
-      layoutChanges.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
-    }
-  }
-  const attributes = new MutationObserver(update);
+  const scheduleUpdate = () => {
+    if (frame || !view) return;
+    frame = view.requestAnimationFrame(() => { frame = 0; update(); });
+  };
+  const resize = new ResizeObserver(scheduleUpdate);
+  const attributes = new MutationObserver(scheduleUpdate);
   const refresh = () => {
     const next = Array.from(document.querySelectorAll<HTMLElement>(selector));
-    if (next.length !== bars.length || next.some((bar, index) => bar !== bars[index])) {
-      for (const bar of bars) resize.unobserve(bar);
+    const nextHeader = epubPane?.querySelector<HTMLElement>(":scope > .view-header") ?? null;
+    if (!bars || nextHeader !== header || next.length !== bars.length || next.some((bar, index) => bar !== bars?.[index])) {
+      for (const bar of bars ?? []) resize.unobserve(bar);
+      if (header) resize.unobserve(header);
       attributes.disconnect();
       bars = next;
+      header = nextHeader;
+      const watched = new Set<HTMLElement>();
+      if (header) {
+        hasNativeHeader = true;
+        resize.observe(header);
+        watched.add(header);
+      }
       for (const bar of bars) {
         resize.observe(bar);
-        attributes.observe(bar, { attributes: true, attributeFilter: ["class", "style", "hidden"] });
+        for (let element: HTMLElement | null = bar; element; element = element.parentElement) watched.add(element);
+      }
+      // Wrapper transforms and keyboard variables can move a bar without resizing it.
+      for (let element = host.parentElement; element; element = element.parentElement) watched.add(element);
+      for (const element of watched) {
+        attributes.observe(element, { attributes: true, attributeFilter: ["class", "style", "hidden"] });
       }
     }
     update();
@@ -79,10 +107,32 @@ export function watchReaderToolbar(lifetime: Component, host: HTMLElement, works
   lifetime.registerDomEvent(document, "transitionend", (event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
-    if (target.closest(selector)) refresh();
-    else if (keepTop && target.contains(host)) update();
+    if (target === header || target.closest(selector) || bars?.some((bar) => target.contains(bar)) || target.contains(host)) refresh();
   });
-  lifetime.register(() => { resize.disconnect(); attributes.disconnect(); layoutChanges.disconnect(); });
+  const viewport = view?.visualViewport;
+  if (viewport) {
+    viewport.addEventListener("resize", scheduleUpdate);
+    viewport.addEventListener("scroll", scheduleUpdate);
+    lifetime.register(() => {
+      viewport.removeEventListener("resize", scheduleUpdate);
+      viewport.removeEventListener("scroll", scheduleUpdate);
+    });
+  }
+  const paneChildren = epubPane ? new MutationObserver(refresh) : undefined;
+  if (epubPane) paneChildren?.observe(epubPane, { childList: true });
+  lifetime.registerDomEvent(document, "visibilitychange", refresh);
+  lifetime.register(() => {
+    view?.cancelAnimationFrame(frame);
+    resize.disconnect();
+    attributes.disconnect();
+    paneChildren?.disconnect();
+    host.style.removeProperty("--pager-toolbar-overlap");
+    host.style.removeProperty("--pager-drag-min-top");
+    if (keepTop) {
+      host.style.removeProperty("--epub-viewport-screen-top");
+      host.style.removeProperty("--epub-viewport-top-offset");
+    }
+  });
 }
 
 export function setFocusButton(button: HTMLElement, focused: boolean): void {
@@ -178,12 +228,16 @@ export function bindReaderDrag(lifetime: Component, viewport: HTMLElement, eleme
   };
 }
 
-export function createPanelHeader(panel: HTMLElement, title: string, close: () => void): HTMLElement {
+export function createPanelHeader(panel: HTMLElement, title: string, close: () => void, openSettings: () => void): HTMLElement {
   const row = panel.createDiv("pager-panel-heading");
   const handle = row.createDiv("pager-panel-grip");
   const icon = handle.createSpan({ attr: { "aria-hidden": "true" } });
   setIcon(icon, "grip-horizontal");
   handle.createSpan({ text: title });
+  const label = t("打开 Pager HZ 设置");
+  const settings = row.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": label, title: label } });
+  setIcon(settings, "settings");
+  settings.addEventListener("click", openSettings);
   const button = row.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": t("关闭阅读设置"), title: t("关闭阅读设置") } });
   setIcon(button, "x");
   button.addEventListener("click", close);
