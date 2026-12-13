@@ -41,7 +41,7 @@ Pager HZ 跟随 Obsidian 界面语言，提供完整中英文阅读控件、命�
 - Recalculates stops after pinch zoom, page-width changes, or orientation changes.
 - Uses a configurable minimum page width: pinch to zoom in freely, then zoom out only to the selected floor.
 - Provides previous/next screen controls, page-number input, keyboard shortcuts, and Obsidian commands.
-- Offers optional tap-to-turn for PDFs on mobile. Enable **PDF 轻点左右翻页** in Pager HZ settings to tap the left or right half of the reader for the previous or next screen. This is off by default for readers who tap words to look them up.
+- Offers optional tap-to-turn for PDFs on mobile. Enable **PDF tap-to-turn** in Pager HZ settings. Tap the left or right 40% of the reading area to turn the page, or the middle 20% to toggle the reading panel. This is off by default for readers who tap words to look them up.
 - Keeps floating navigation controls away from the PDF text area to leave more room for reading and text selection.
 - Includes a PDF-only Zen mode that leaves only the PDF page, Pager HZ controls, and the floating exit button visible. It hides Obsidian navigation chrome, the native PDF toolbar, search bar, thumbnail sidebar, and scrollbars while the focused PDF tab is active. The floating button or `Escape` restores the interface.
 
@@ -51,7 +51,7 @@ Pager HZ 跟随 Obsidian 界面语言，提供完整中英文阅读控件、命�
 - Saves progress only after navigation in the focused PDF tab, reducing stale background-tab overwrites.
 - Stores records per PDF and per device, then merges them when reading.
 - Lets users choose any vault-relative records folder for Syncthing, Obsidian Sync, or another vault sync tool.
-- Supports page bookmarks with a list for viewing, jumping, and deleting.
+- Tap the bookmark icon to save or remove the current spot. The list shows dates and opens without focusing a text field.
 
 ### Reading time and book-note logs
 
@@ -106,7 +106,7 @@ Pager HZ 直接增强 Obsidian 原生 PDF 标签页，每次居中显示一张 P
 ### 其他阅读控制
 
 - 桌面端或连接键盘时，`←` / `PageUp` 翻上一屏（上一页），`→` / `PageDown` 翻下一屏（下一页）。可在 Obsidian 设置 → 快捷键中修改“PDF：上一屏/上一页”和“PDF：下一屏/下一页”。
-- 手机可在 Obsidian 设置 → Pager HZ 打开「PDF 轻点左右翻页」。轻点正文区左半边翻上一屏，右半边翻下一屏，横屏分屏时逐屏翻。默认关闭，方便单击查词。
+- 手机可在 Obsidian 设置 → Pager HZ 打开「PDF 轻点左右翻页」。轻点阅读区左右各 40% 翻屏，中间 20% 开关阅读面板。默认关闭，方便单击查词。
 - 底部控制条支持翻页、输入页码、添加/查看/删除书签，并显示阅读百分比和当前分屏位置。
 - 宽度滑块设置页面的最小显示宽度。双指可以继续放大，缩小到这个下限即停止；拖动滑块时保留高于下限的双指放大倍率。“适合整页”和“适合宽度”会重置适配基准。
 - 移动端宽度面板会居中并隔离边缘拖动，避免误展开 Obsidian 侧边栏。
@@ -121,7 +121,8 @@ Pager HZ 直接增强 Obsidian 原生 PDF 标签页，每次居中显示一张 P
 
 - 桌面排版可选“自动 / 单栏 / 双栏”。移动端根据阅读区域宽度、字号和中缝自动决定栏数，空间足够时显示双栏。单栏限制行宽并居中，双栏中缝仅桌面可调。箭头翻过当前一屏的全部栏；也支持 `←` / `→` 和 `PageUp` / `PageDown`。
 - 点击右侧进度百分比展开阅读设置，可调整字号、行距、段间距、左右边距、顶部留白和底部留白，并选择原字体、宋体类或黑体类字体。新安装默认使用书页风格的衬线字体、正文两端对齐和中性文字颜色，已有字体与字号选择保留。手机点「宋体」即可离线使用随插件附带的常用中文宋体。字库基于 Noto Serif CJK SC 2.003，覆盖 GB2312 和基础拉丁字符，按 SIL Open Font License 1.1 分发。字库之外的字符使用系统回退字体。
-- 同一面板提供可搜索目录、添加书签、书签跳转、关联书籍日志、阅读日志和专注模式。PDF 与 EPUB 共用浮动控制样式，拖动设置面板的标题栏可移动面板。手机长按翻页控件可拖动，靠近顶边或底边时自动横排。EPUB 手机端可轻点正文两侧或左右滑动翻屏，轻点中间开关设置。
+- 同一面板提供可搜索目录、添加书签、书签跳转、关联书籍日志、阅读日志和专注模式。PDF 与 EPUB 共用浮动控制样式，拖动设置面板的标题栏可移动面板。手机长按翻页控件可拖动，靠近顶边或底边时自动横排。EPUB 手机端轻点阅读区左右各 40% 或左右滑动可翻屏，轻点中间 20% 开关阅读面板。书签列表显示添加日期。
+- 在 EPUB 中点插图可打开预览并双指缩放。在阅读面板中打开「全书图片」可以按顺序浏览缩略图，点一张跳回正文中的插图。
 - 使用 EPUB CFI（定位到书内文字的标识）保存位置。旋转、修改排版和重新打开会回到该文字所在的一屏；屏幕起点可能因重新分页稍有不同。打开和重新排版不会更新同步进度，主动翻屏与章节跳转才会保存。
 - 与 PDF 共用设置中的阅读记录目录、按设备记录、计时规则、分类、图表和手动结算。EPUB 在日志中显示百分比范围，例如 `[EPUB 10.0%–20.0%]`，不把动态屏数当固定页码。关联笔记可引用 EPUB 文件，或在日志卡片中手动选择。
 - 排版偏好保存在当前设备；阅读进度、书签和计时随记录目录同步。原 EPUB 文件不改动。

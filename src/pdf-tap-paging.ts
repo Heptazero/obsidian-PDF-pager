@@ -1,9 +1,20 @@
 const INTERACTIVE = "a, button, input, textarea, select, [role='button'], [contenteditable], .annotationLayer section, .annotationEditorLayer";
 
+// Leave the operating system and Obsidian's horizontal edge gestures alone.
+export function outsideReaderGestureEdges(x: number, document: Document): boolean {
+  return x >= 22 && x <= document.documentElement.clientWidth - 22;
+}
+
+export function readerTapZone(x: number, bounds: Pick<DOMRect, "left" | "width">): -1 | 0 | 1 {
+  const fraction = (x - bounds.left) / bounds.width;
+  return fraction < 0.4 ? -1 : fraction > 0.6 ? 1 : 0;
+}
+
 export function bindPdfTapPaging(
   container: HTMLElement,
   isEnabled: () => boolean,
   turn: (direction: -1 | 1) => void,
+  togglePanel: () => void,
 ): () => void {
   const document = container.ownerDocument;
   let press: { id: number; x: number; y: number; at: number } | null = null;
@@ -17,8 +28,7 @@ export function bindPdfTapPaging(
     if (target?.closest?.(INTERACTIVE) || document.getSelection()?.isCollapsed === false) return;
     const touch = event.touches[0];
     // Keep the system and Obsidian sidebar gesture edges available.
-    const width = document.documentElement.clientWidth;
-    if (touch.clientX < 22 || touch.clientX > width - 22) return;
+    if (!outsideReaderGestureEdges(touch.clientX, document)) return;
     press = { id: touch.identifier, x: touch.clientX, y: touch.clientY, at: event.timeStamp };
   }
 
@@ -40,7 +50,9 @@ export function bindPdfTapPaging(
     const bounds = container.getBoundingClientRect();
     if (touch.clientX < bounds.left || touch.clientX >= bounds.right
       || touch.clientY < bounds.top || touch.clientY >= bounds.bottom) return;
-    turn(touch.clientX < bounds.left + bounds.width / 2 ? -1 : 1);
+    const zone = readerTapZone(touch.clientX, bounds);
+    if (zone === 0) togglePanel();
+    else turn(zone);
   }
 
   container.addEventListener("touchstart", start, { passive: true });

@@ -1,6 +1,7 @@
 import { t } from "./i18n.ts";
-import { Component, Modal, Platform, setIcon, type App, type FileView } from "obsidian";
+import { Component, Platform, setIcon, type App, type FileView } from "obsidian";
 import { bindReaderDrag, createPanelHeader, setFocusButton, watchReaderToolbar } from "./reader-controls";
+import { BookmarkList, showBookmarkState } from "./bookmark-list";
 import type { Bookmark, ReadingState } from "./reading-state";
 
 export interface PagerActions {
@@ -8,7 +9,7 @@ export interface PagerActions {
   next(): void;
   goTo(page: number): void;
   addBookmark(): void;
-  deleteBookmark(bookmark: Bookmark): void;
+  deleteBookmark(bookmark: Bookmark): Promise<Bookmark[]>;
   fit(mode: "page-fit" | "page-width"): void;
   width(factor: number): void;
   openReadingNote(): void;
@@ -21,19 +22,6 @@ function button(parent: HTMLElement, icon: string, label: string, callback: () =
   setIcon(element, icon);
   element.addEventListener("click", (event) => { event.stopPropagation(); callback(); });
   return element;
-}
-
-class DeleteBookmarkModal extends Modal {
-  constructor(app: App, bookmark: Bookmark, onDelete: () => void) {
-    super(app);
-    this.setTitle(t("删除书签"));
-    this.contentEl.createEl("p", { text: t("删除“{0}”？PDF 文件不会改变。", bookmark.label) });
-    const actions = this.contentEl.createDiv("pdf-pager-confirm-actions");
-    const cancel = actions.createEl("button", { text: t("取消") });
-    cancel.addEventListener("click", () => this.close());
-    const remove = actions.createEl("button", { cls: "mod-warning", text: t("删除书签") });
-    remove.addEventListener("click", () => { this.close(); onDelete(); });
-  }
 }
 
 export class PagerUi {
@@ -59,11 +47,12 @@ export class PagerUi {
   private noteAction: HTMLElement;
   private focusAction: HTMLElement;
   private focusExit: HTMLButtonElement;
+  private bookmarkList?: BookmarkList;
   private state: ReadingState = { bookmarks: [] };
   private page = 1;
   private pageCount = 1;
   private path = "";
-  private panelMode: "bookmarks" | "width" | null = null;
+  private panelMode: "width" | null = null;
   private factor = 1;
   private sliceIndex = 0;
   private sliceCount = 1;
@@ -97,7 +86,12 @@ export class PagerUi {
     }
     const toolbar = this.panel.createDiv("pager-reader-actions");
     this.bookmark = button(toolbar, "bookmark-plus", t("给当前页加书签"), () => actions.addBookmark());
-    this.listButton = button(toolbar, "book-marked", t("书签列表"), () => this.togglePanel("bookmarks"));
+    this.listButton = button(toolbar, "book-marked", t("书签列表"), () => {
+      this.bookmarkList?.close();
+      this.bookmarkList = new BookmarkList(this.app, this.state.bookmarks, (item) => this.actions.goTo(item.page),
+        (item) => this.actions.deleteBookmark(item));
+      this.bookmarkList.open();
+    });
     button(toolbar, "expand", t("调整页面宽度"), () => this.togglePanel("width"));
     button(toolbar, "file-text", t("打开书籍日志"), () => actions.openReadingNote());
     button(toolbar, "bar-chart-3", t("阅读日志"), () => actions.openReadingLog());
@@ -133,6 +127,8 @@ export class PagerUi {
   }
 
   setFile(path: string, state: ReadingState, pageCount: number): void {
+    this.bookmarkList?.close();
+    this.bookmarkList = undefined;
     this.path = path;
     this.state = state;
     this.pageCount = Math.max(1, pageCount);
@@ -171,7 +167,7 @@ export class PagerUi {
     this.railStatus.setAttribute("aria-expanded", String(!this.panel.hidden));
   }
 
-  private togglePanel(mode: "bookmarks" | "width"): void {
+  private togglePanel(mode: "width"): void {
     this.panelMode = this.panelMode === mode ? null : mode;
     this.details.hidden = this.panelMode === null;
     this.renderPanel();
@@ -190,8 +186,7 @@ export class PagerUi {
     this.prev.setAttribute("aria-label", this.sliceCount > 1 ? t("上一屏") : t("上一页"));
     this.next.setAttribute("aria-label", this.sliceCount > 1 ? t("下一屏") : t("下一页"));
     const already = this.state.bookmarks.some((item) => item.page === this.page);
-    this.bookmark.disabled = already;
-    this.bookmark.setAttribute("aria-label", already ? t("当前页已有书签") : t("给当前页加书签"));
+    showBookmarkState(this.bookmark, already, t("给当前页加书签"));
     this.listButton.setAttribute("aria-label", t("书签列表，{0} 个", this.state.bookmarks.length));
     const status = this.sliceCount > 1
       ? `${this.sliceIndex + 1}/${this.sliceCount}`
@@ -204,30 +199,12 @@ export class PagerUi {
     this.railNext.disabled = this.next.disabled;
     this.railPrev.setAttribute("aria-label", this.prev.getAttribute("aria-label") ?? t("上一屏"));
     this.railNext.setAttribute("aria-label", this.next.getAttribute("aria-label") ?? t("下一屏"));
-    if (this.panelMode === "bookmarks") this.renderPanel();
   }
 
   private renderPanel(): void {
     this.details.empty();
     this.widthSlider = null;
     this.widthLabel = null;
-    if (this.panelMode === "bookmarks") {
-      const heading = this.details.createDiv("pdf-pager-panel-heading");
-      heading.createSpan({ text: t("书签") });
-      button(heading, "bookmark-plus", t("给当前页加书签"), () => this.actions.addBookmark());
-      if (this.state.bookmarks.length === 0) {
-        this.details.createDiv({ cls: "pdf-pager-empty", text: t("还没有书签") });
-      }
-      for (const item of this.state.bookmarks) {
-        const row = this.details.createDiv("pdf-pager-bookmark-row");
-        const jump = row.createEl("button", { cls: "pdf-pager-bookmark-jump", text: item.label });
-        jump.addEventListener("click", () => { this.actions.goTo(item.page); this.togglePanel("bookmarks"); });
-        button(row, "trash-2", t("删除{0}", item.label), () => {
-          new DeleteBookmarkModal(this.app, item, () => this.actions.deleteBookmark(item)).open();
-        });
-      }
-      return;
-    }
     if (this.panelMode === "width") {
       this.details.createDiv({ cls: "pdf-pager-panel-heading", text: t("最小页面宽度") });
       const row = this.details.createDiv("pdf-pager-width-row");
@@ -253,6 +230,7 @@ export class PagerUi {
   }
 
   destroy(): void {
+    this.bookmarkList?.close();
     this.lifetime.unload();
     this.headerAction.remove();
     this.noteAction.remove();

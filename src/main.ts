@@ -192,6 +192,7 @@ class PagerSession implements PagerActions {
           container,
           () => this.armed && this.view.file?.path === this.path && this.plugin.getPdfPagerSettings().pdfTapPaging,
           (direction) => { if (direction < 0) this.previous(); else this.next(); },
+          () => this.toggleBar(),
         );
       }
       native.eventBus.on("pagesinit", this.onPagesInit);
@@ -502,20 +503,23 @@ class PagerSession implements PagerActions {
     this.placePage(next, 0);
   }
 
+  private bookmarkBusy = false;
+
   addBookmark(): void {
-    if (!this.path) return;
+    if (!this.path || this.bookmarkBusy) return;
+    this.bookmarkBusy = true;
     const path = this.path;
-    void this.plugin.store.addBookmark(path, this.page).then((state) => {
+    void this.plugin.store.toggleBookmark(path, this.page).then((state) => {
       if (this.path === path) { this.state = state; this.ui.update(this.page, this.pageCount(), state); }
-    }).catch((error) => new Notice(t("书签保存失败：{0}", String(error))));
+    }).catch((error) => new Notice(t("书签保存失败：{0}", String(error)))).finally(() => { this.bookmarkBusy = false; });
   }
 
-  deleteBookmark(bookmark: Bookmark): void {
-    if (!this.path) return;
+  async deleteBookmark(bookmark: Bookmark): Promise<Bookmark[]> {
+    if (!this.path) return [];
     const path = this.path;
-    void this.plugin.store.deleteBookmark(path, bookmark).then((state) => {
-      if (this.path === path) { this.state = state; this.ui.update(this.page, this.pageCount(), state); }
-    }).catch((error) => new Notice(t("书签删除失败：{0}", String(error))));
+    const state = await this.plugin.store.deleteBookmark(path, bookmark);
+    if (this.path === path) { this.state = state; this.ui.update(this.page, this.pageCount(), state); }
+    return state.bookmarks;
   }
 
   fit(mode: "page-fit" | "page-width"): void {
@@ -723,6 +727,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   private sessions = new Map<FileView, PagerSession>();
   private focusDocuments = new Set<Document>();
   private data!: PdfPagerSettings;
+  private pendingRename: Promise<void> = Promise.resolve();
 
   get readingIdleMs(): number { return this.data.idleMinutes * 60_000; }
   get readingDayEndMinutes(): number { return this.data.dayEndMinutes; }
@@ -787,16 +792,21 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     this.registerDomEvent(window, "orientationchange", () => this.reflow());
     this.registerDomEvent(document, "visibilitychange", () => this.syncReadingFocus());
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      void this.updateNoteLinksForRename(oldPath, file.path, file instanceof TFolder);
-      if (!(file instanceof TFolder || (file instanceof TFile && ["pdf", "epub"].includes(file.extension.toLowerCase())))) return;
+      const folder = file instanceof TFolder;
       const newPath = file.path;
-      const migration = Promise.all(this.epubViews().map((view) => view.flushProgress())).then(() => file instanceof TFolder
-        ? this.store.renamePrefix(oldPath, newPath)
-        : this.store.rename(oldPath, newPath));
-      void migration.then(async () => {
-        await Promise.all([...this.sessions.values()].map((session) => session.renamed(oldPath, file.path)));
+      const root = folder ? this.store.followFolderRename(oldPath, newPath) : null;
+      if (root) this.data.recordFolder = root;
+      this.pendingRename = this.pendingRename.then(async () => {
+        await this.updateNoteLinksForRename(oldPath, newPath, folder, root !== null);
+        if (!(folder || (file instanceof TFile && ["pdf", "epub"].includes(file.extension.toLowerCase())))) return;
+        await this.flushReading();
+        await Promise.all(this.epubViews().map((view) => view.flushProgress()));
+        if (folder) await this.store.renamePrefix(oldPath, newPath);
+        else await this.store.rename(oldPath, newPath);
+        await Promise.all([...this.sessions.values()].map((session) => session.renamed(oldPath, newPath)));
+        this.refreshReadingLog(true);
         this.scan();
-      }).catch((error) => new Notice(t("PDF 阅读记录迁移失败：{0}", String(error))));
+      }).catch((error) => { new Notice(t("PDF 阅读记录迁移失败：{0}", String(error))); });
     }));
     this.addCommand({ id: "toggle-controls", name: t("PDF：显示或隐藏翻页控制"), checkCallback: (checking) => {
       const session = this.activeSession();
@@ -808,7 +818,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
       if (!checking) session?.toggleFocusMode();
       return !!session;
     } });
-    this.addCommand({ id: "add-bookmark", name: t("PDF：给当前页加书签"), checkCallback: (checking) => {
+    this.addCommand({ id: "add-bookmark", name: t("PDF：切换当前页书签"), checkCallback: (checking) => {
       const session = this.activeSession();
       if (!checking) session?.addBookmark();
       return !!session;
@@ -1132,8 +1142,10 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     await this.openReadingNote(note, localDayKey(Date.now(), this.data.dayEndMinutes), pdfPath);
   }
 
-  private async updateNoteLinksForRename(oldPath: string, newPath: string, folder: boolean): Promise<void> {
-    let changed = false;
+  private async updateNoteLinksForRename(
+    oldPath: string, newPath: string, folder: boolean, settingsChanged = false,
+  ): Promise<void> {
+    let changed = settingsChanged;
     const next: Record<string, string> = {};
     for (const [pdfPath, notePath] of Object.entries(this.data.noteLinks)) {
       const renamedPdf = pdfPath === oldPath || (folder && pdfPath.startsWith(oldPath + "/"))

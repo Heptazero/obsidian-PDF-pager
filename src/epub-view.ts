@@ -1,7 +1,10 @@
 import { t } from "./i18n.ts";
 import { Component, FileView, FuzzySuggestModal, Modal, Notice, Platform, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
-import { Book, type Contents, type Location, type NavItem, type Rendition } from "epubjs";
+import { Book, EpubCFI, type Contents, type Location, type NavItem, type Rendition } from "epubjs";
 import { bindReaderDrag, createPanelHeader, setFocusButton, watchReaderToolbar } from "./reader-controls";
+import { outsideReaderGestureEdges, readerTapZone } from "./pdf-tap-paging";
+import { bindImagePreview, EpubImageIndex, EpubImagePreview } from "./epub-images";
+import { BookmarkList, showBookmarkState } from "./bookmark-list";
 import { loadChineseSerif } from "./epub-font";
 import type PdfPagerPlugin from "./main";
 import { DEFAULT_EPUB_PREFERENCES, epubPageLayout, normalizeEpubPreferences, validEpubLocation, type EpubPreferences } from "./epub-state";
@@ -56,9 +59,14 @@ export class EpubReaderView extends FileView {
   private interacted = false;
   private navigationPending = false;
   private focus = false;
+  private readerModal?: Modal;
   private location: EpubLocation | null = null;
   private tracker: ReadingTracker | null = null;
   private toc: Chapter[] = [];
+  private bookmarks: Bookmark[] = [];
+  private bookmarkButton?: HTMLButtonElement;
+  private bookmarkBusy = false;
+  private readonly cfi = new EpubCFI();
   private currentHref = "";
   private displayedCfi: string | null = null;
   private navigationAnchor: string | null = null;
@@ -111,6 +119,7 @@ export class EpubReaderView extends FileView {
     this.indexPromise = null;
     this.sectionCount = 1;
     this.toc = [];
+    this.bookmarks = [];
     this.currentHref = "";
     this.displayedCfi = null;
     this.navigationAnchor = null;
@@ -181,6 +190,7 @@ export class EpubReaderView extends FileView {
       await book.ready;
       if (revision !== this.revision) return;
       this.toc = flattenToc(book.navigation.toc);
+      this.bookmarks = state.bookmarks.filter((item) => validEpubLocation(item.epub));
       this.sectionCount = (book.spine.last()?.index ?? 0) + 1;
       // The iframe keeps scripts disabled. CSP also prevents remote book assets from making requests.
       book.spine.hooks.content.register((doc: Document) => {
@@ -220,8 +230,13 @@ export class EpubReaderView extends FileView {
           contents.document.removeEventListener("pointerdown", pressed);
           contents.document.removeEventListener("keydown", key);
         };
+        const removePreview = bindImagePreview(contents, (url, label) => {
+          if (revision !== this.revision || !this.ready) return;
+          const preview = new EpubImagePreview(this.app, url, label);
+          this.openReaderModal(preview);
+        });
         const removeGestures = Platform.isMobile ? this.bindPageGestures(contents.document, contents.document, contents.window?.frameElement) : undefined;
-        this.contentListeners.set(contents.document, () => { cleanup(); removeGestures?.(); });
+        this.contentListeners.set(contents.document, () => { cleanup(); removeGestures?.(); removePreview(); });
         return styled;
       });
       rendition.hooks.unloaded.register(() => {
@@ -305,6 +320,7 @@ export class EpubReaderView extends FileView {
     };
     if (navigating || !this.anchoredCfi) this.anchoredCfi = this.location.cfi;
     this.tracker?.setLocation(this.location);
+    this.updateBookmarkButton();
     this.status.textContent = `${this.location.estimated ? "≈" : ""}${(this.location.percentage * 100).toFixed(1)}%`;
     this.status.title = t("{0} · {1}/{2} 屏 · 阅读设置", this.location.chapter, value.start.displayed.page, value.start.displayed.total);
     this.previousButton.disabled = value.atStart;
@@ -335,20 +351,19 @@ export class EpubReaderView extends FileView {
     const viewportX = (x: number) => (frame?.getBoundingClientRect().left ?? 0) + x;
     const start = (event: TouchEvent) => {
       press = null;
-      if (event.touches.length !== 1 || !this.ready) return;
+      if (event.touches.length !== 1 || event.defaultPrevented || !this.ready) return;
       const element = event.target as Element | null;
-      if (element?.closest?.("a, button, input, textarea, select, audio, video, [contenteditable], .pager-reader-rail, .pager-reader-panel")
+      if (element?.closest?.("a, button, input, textarea, select, audio, video, img, svg image, [contenteditable], .pager-reader-rail, .pager-reader-panel")
         || document.getSelection()?.isCollapsed === false) return;
       const touch = event.touches[0];
       const x = viewportX(touch.clientX);
-      const width = this.containerEl.ownerDocument.documentElement.clientWidth;
-      if (x < 22 || x > width - 22) return;
+      if (!outsideReaderGestureEdges(x, this.containerEl.ownerDocument)) return;
       press = { id: touch.identifier, x: touch.clientX, y: touch.clientY, at: event.timeStamp };
     };
     const end = (event: TouchEvent) => {
       const gesture = press;
       press = null;
-      if (!gesture || document.getSelection()?.isCollapsed === false) return;
+      if (!gesture || event.defaultPrevented || event.touches.length || document.getSelection()?.isCollapsed === false) return;
       const touch = Array.from(event.changedTouches).find((touch) => touch.identifier === gesture.id);
       if (!touch) return;
       const dx = touch.clientX - gesture.x;
@@ -358,10 +373,11 @@ export class EpubReaderView extends FileView {
         this.turn(dx < 0 ? 1 : -1);
       } else if (Math.hypot(dx, dy) < 10 && duration < 350) {
         const bounds = this.contentEl.getBoundingClientRect();
-        const x = (viewportX(touch.clientX) - bounds.left) / bounds.width;
-        if (x < 0.28) this.turn(-1);
-        else if (x > 0.72) this.turn(1);
-        else this.togglePanel();
+        const x = viewportX(touch.clientX);
+        if (x < bounds.left || x >= bounds.right || !bounds.width) return;
+        const zone = readerTapZone(x, bounds);
+        if (zone === 0) this.togglePanel();
+        else this.turn(zone);
       }
     };
     const cancel = () => { press = null; };
@@ -448,6 +464,7 @@ export class EpubReaderView extends FileView {
       "p, li, blockquote": { color: "inherit !important", "font-size": "inherit !important", "line-height": "inherit !important",
         "text-align": "justify !important", "overflow-wrap": "break-word", hyphens: "auto", orphans: "2", widows: "2" },
       "p": { "margin-block": `${this.preferences.paragraphGap}em !important` },
+      "body > :first-child, body > :first-child > :first-child": { "margin-block-start": "0 !important" },
       "img, svg, video": { "max-width": "100% !important", "object-fit": "contain" },
     }, "pager-layout");
     if (customSerif) {
@@ -518,8 +535,10 @@ export class EpubReaderView extends FileView {
     this.panelBody.empty();
     const actions = this.panelBody.createDiv("pager-reader-actions");
     icon(actions, "list-tree", t("目录"), () => this.openToc());
-    icon(actions, "bookmark-plus", t("添加书签"), () => void this.addBookmark());
-    icon(actions, "book-marked", t("书签列表"), () => void this.showBookmarks());
+    this.bookmarkButton = icon(actions, "bookmark-plus", t("添加书签"), () => void this.addBookmark());
+    this.updateBookmarkButton();
+    icon(actions, "book-marked", t("书签列表"), () => this.showBookmarks());
+    icon(actions, "images", t("全书图片"), () => this.openImages());
     icon(actions, "file-text", t("打开书籍日志"), () => { if (this.file) void this.plugin.openReadingNoteForPdf(this.file.path); });
     icon(actions, "bar-chart-3", t("阅读日志"), () => void this.plugin.openReadingLog());
     const focus = icon(actions, "maximize-2", t("进入专注模式"), () => this.toggleFocusMode());
@@ -559,6 +578,19 @@ export class EpubReaderView extends FileView {
         this.renderPanel();
       });
     }
+  }
+
+  private openImages(): void {
+    const book = this.book;
+    if (!this.ready || !book) { new Notice(t("正在加载电子书")); return; }
+    const index = new EpubImageIndex(this.app, book, (cfi) => { if (this.book === book) this.jump(cfi); });
+    this.openReaderModal(index);
+  }
+
+  private openReaderModal(modal: Modal): void {
+    if (this.readerModal?.contentEl.isConnected) this.readerModal.close();
+    this.readerModal = modal;
+    modal.open();
   }
 
   private openToc(): void {
@@ -616,7 +648,7 @@ export class EpubReaderView extends FileView {
       const query = search.value.trim().toLocaleLowerCase();
       for (const { row, label } of rows) row.hidden = !label.includes(query);
     });
-    modal.open();
+    this.openReaderModal(modal);
   }
 
   private savePreferences(): void {
@@ -641,19 +673,59 @@ export class EpubReaderView extends FileView {
     }).catch((error: unknown) => new Notice(t("EPUB 跳转失败：{0}", String(error))));
   }
 
-  async addBookmark(): Promise<void> {
-    if (!this.ready || !this.location || !this.file) return;
-    await this.plugin.store.addEpubBookmark(this.file.path, this.location);
-    new Notice(t("已添加书签"));
+  private bookmarkOnScreen(bookmarks = this.bookmarks): Bookmark | undefined {
+    const anchor = this.location?.cfi;
+    const visible = this.rendition?.location;
+    return bookmarks.find((item) => {
+      const cfi = item.epub?.cfi;
+      if (!cfi) return false;
+      if (cfi === anchor) return true;
+      if (!visible?.start?.cfi || !visible.end?.cfi) return false;
+      try { return this.cfi.compare(visible.start.cfi, cfi) <= 0 && this.cfi.compare(cfi, visible.end.cfi) < 0; }
+      catch { return false; }
+    });
   }
 
-  private async showBookmarks(): Promise<void> {
+  private updateBookmarkButton(): void {
+    if (this.bookmarkButton) showBookmarkState(this.bookmarkButton, !!this.bookmarkOnScreen(), t("添加书签"));
+  }
+
+  async addBookmark(): Promise<void> {
+    if (!this.ready || !this.location || !this.file || this.bookmarkBusy) return;
+    const revision = this.revision;
+    const path = this.file.path;
+    const location = { ...this.location };
+    const current = this.bookmarkOnScreen();
+    this.bookmarkBusy = true;
+    try {
+      const state = current ? await this.plugin.store.deleteBookmark(path, current)
+        : await this.plugin.store.addEpubBookmark(path, location);
+      if (revision !== this.revision) return;
+      this.bookmarks = state.bookmarks.filter((item) => validEpubLocation(item.epub));
+      this.updateBookmarkButton();
+    } catch (error) {
+      new Notice(t("书签保存失败：{0}", String(error)));
+    } finally {
+      this.bookmarkBusy = false;
+    }
+  }
+
+  private showBookmarks(): void {
     if (!this.file) return;
-    const state = await this.plugin.store.load(this.file.path);
-    const bookmarks = state.bookmarks.filter((item) => validEpubLocation(item.epub));
-    if (!bookmarks.length) { new Notice(t("还没有书签")); return; }
-    new EpubChoiceModal<Bookmark>(this.app, t("搜索书签"), bookmarks, (item) => item.label,
-      (item) => { if (item.epub) this.jump(item.epub.cfi); }).open();
+    const revision = this.revision;
+    const path = this.file.path;
+    const list = new BookmarkList(this.app, this.bookmarks, (item) => {
+      if (revision === this.revision && item.epub) this.jump(item.epub.cfi);
+    }, async (item) => {
+      const state = await this.plugin.store.deleteBookmark(path, item);
+      const bookmarks = state.bookmarks.filter((item) => validEpubLocation(item.epub));
+      if (revision === this.revision) {
+        this.bookmarks = bookmarks;
+        this.updateBookmarkButton();
+      }
+      return bookmarks;
+    });
+    this.openReaderModal(list);
   }
 
   toggleFocusMode(): void {
@@ -691,6 +763,8 @@ export class EpubReaderView extends FileView {
   async onUnloadFile(): Promise<void> { await this.closeBook(); }
 
   private async closeBook(invalidate = true): Promise<void> {
+    if (this.readerModal?.contentEl.isConnected) this.readerModal.close();
+    this.readerModal = undefined;
     if (invalidate) ++this.revision;
     if (this.progressTimer !== null) { window.clearTimeout(this.progressTimer); this.progressTimer = null; this.saveProgress(); }
     this.ready = false;

@@ -18,6 +18,7 @@ export interface Bookmark {
   page: number;
   label: string;
   updatedAt: number;
+  createdAt?: number;
   deleted?: boolean;
   epub?: EpubLocation;
 }
@@ -68,7 +69,11 @@ export function pathKey(path: string): string {
   return `${(a >>> 0).toString(16).padStart(8, "0")}${(b >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-export function mergeRecords(records: DeviceRecord[]): ReadingState {
+export function bookmarkPosition(bookmark: Pick<Bookmark, "page" | "epub">): string {
+  return bookmark.epub ? `epub:${bookmark.epub.cfi}` : `pdf:${bookmark.page}`;
+}
+
+export function mergeRecords(records: DeviceRecord[], includeDuplicates = false): ReadingState {
   let progress: Progress | undefined;
   const bookmarks = new Map<string, Bookmark>();
   for (const record of records) {
@@ -80,10 +85,18 @@ export function mergeRecords(records: DeviceRecord[]): ReadingState {
       if (!previous || bookmark.updatedAt > previous.updatedAt) bookmarks.set(bookmark.id, bookmark);
     }
   }
+  const visible = [...bookmarks.values()].filter((bookmark) => !bookmark.deleted);
+  const positions = new Map<string, Bookmark>();
+  for (const bookmark of visible) {
+    const key = bookmarkPosition(bookmark);
+    const previous = positions.get(key);
+    if (!previous || (bookmark.createdAt ?? bookmark.updatedAt) < (previous.createdAt ?? previous.updatedAt)) {
+      positions.set(key, bookmark);
+    }
+  }
   return {
     progress,
-    bookmarks: [...bookmarks.values()]
-      .filter((bookmark) => !bookmark.deleted)
+    bookmarks: (includeDuplicates ? visible : [...positions.values()])
       .sort((a, b) => a.page - b.page || a.label.localeCompare(b.label)),
   };
 }

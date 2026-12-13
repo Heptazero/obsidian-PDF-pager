@@ -62,7 +62,8 @@ export class Modal {
   setTitle(title: string): void { this.contentEl.setAttribute("aria-label", title); }
   onOpen(): void {}
   open(): void { this.onOpen(); document.body.append(this.contentEl); }
-  close(): void { this.contentEl.remove(); }
+  onClose(): void {}
+  close(): void { this.onClose(); this.contentEl.remove(); }
 }
 
 export function getLanguage(): string {
@@ -75,7 +76,8 @@ export class Plugin extends Component {
   ribbons: string[] = [];
   constructor(public app: unknown, public manifest: unknown) { super(); }
   async loadData(): Promise<unknown> { return {}; }
-  async saveData(): Promise<void> {}
+  savedData: unknown;
+  async saveData(value: unknown): Promise<void> { this.savedData = structuredClone(value); }
   addCommand(command: { id: string; name: string }): void { this.commands.push(command); }
   addSettingTab(tab: PluginSettingTab): void { this.settingsTabs.push(tab); }
   addRibbonIcon(_icon: string, name: string): void { this.ribbons.push(name); }

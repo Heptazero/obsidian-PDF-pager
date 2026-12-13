@@ -4,10 +4,11 @@ import { EpubReaderView } from "../../src/epub-view";
 import { StateStore } from "../../src/state-store";
 import { bindPdfTapPaging } from "../../src/pdf-tap-paging";
 import { PagerUi } from "../../src/pager-ui";
+import { normalizeRecordFolder } from "../../src/settings";
 import PdfPagerPlugin from "../../src/main";
 import { createReadingSession, localDayKey, shiftDay } from "../../src/reading-log";
 import { ReadingLogView } from "../../src/reading-log-view";
-import { FileView, Platform, getLanguage } from "./obsidian-stub";
+import { FileView, Platform, TFolder, getLanguage } from "./obsidian-stub";
 
 configureLanguage(getLanguage());
 
@@ -16,6 +17,7 @@ const files = new Map<string, string>();
 const folders = new Set<string>();
 const fontFiles = new Map<string, ArrayBuffer>();
 const listeners = new Map<string, Array<() => void>>();
+const vaultListeners = new Map<string, Array<(file: unknown, oldPath: string) => void>>();
 const app = {
   loadLocalStorage: (key: string) => storage.get(key),
   saveLocalStorage: (key: string, value: unknown) => storage.set(key, value),
@@ -23,7 +25,10 @@ const app = {
     getName: () => "browser-test", configDir: ".obsidian",
     getAllFolders: () => [],
     getMarkdownFiles: () => [],
-    on: () => ({ off() {} }),
+    on: (name: string, listener: (file: unknown, oldPath: string) => void) => {
+      vaultListeners.set(name, [...vaultListeners.get(name) ?? [], listener]);
+      return { off: () => vaultListeners.set(name, (vaultListeners.get(name) ?? []).filter((callback) => callback !== listener)) };
+    },
     readBinary: async () => (await fetch("/fixture.epub")).arrayBuffer(),
     adapter: {
       exists: async (path: string) => files.has(path) || folders.has(path) || fontFiles.has(path),
@@ -79,6 +84,7 @@ view.file = file as never;
 
 Object.assign((window as unknown as { harness: object }).harness, {
   bindPdfTapPaging,
+  normalizeRecordFolder,
   configureLanguage,
   translate: t,
   async mountPdf(withBookmark = false) {
@@ -90,7 +96,7 @@ Object.assign((window as unknown as { harness: object }).harness, {
     let ui: PagerUi;
     let focus = false;
     ui = new PagerUi(app as never, native as never, {
-      previous: noop, next: noop, goTo: noop, addBookmark: noop, deleteBookmark: noop,
+      previous: noop, next: noop, goTo: noop, addBookmark: noop, deleteBookmark: async () => [],
       fit: noop, width: noop, openReadingNote: noop, openReadingLog: noop,
       toggleFocusMode: () => { focus = !focus; ui.setFocusMode(focus, focus); },
     });
@@ -122,6 +128,34 @@ Object.assign((window as unknown as { harness: object }).harness, {
     const instance = new PdfPagerPlugin(app as never, { id: "pdf-pager-hz" } as never);
     await instance.onload();
     return instance;
+  },
+  async exerciseFolderMoves(instance: PdfPagerPlugin) {
+    await instance.updateRecordFolder("Resource/reader-data");
+    await instance.store.recordProgress("Resource/books/book.pdf", 28, 0.6);
+    await instance.store.addBookmark("Resource/books/book.pdf", 10);
+    for (const [path, content] of [...files]) {
+      if (path.startsWith("Resource/")) {
+        files.set("Library" + path.slice("Resource".length), content);
+        files.delete(path);
+      }
+    }
+    for (const path of [...folders]) {
+      if (path === "Resource" || path.startsWith("Resource/")) {
+        folders.add("Library" + path.slice("Resource".length));
+        folders.delete(path);
+      }
+    }
+    const folder = new TFolder() as TFolder & { path: string };
+    folder.path = "Intermediate";
+    for (const callback of vaultListeners.get("rename") ?? []) callback(folder, "Resource");
+    folder.path = "Library";
+    for (const callback of vaultListeners.get("rename") ?? []) callback(folder, "Intermediate");
+    await (instance as unknown as { pendingRename: Promise<void> }).pendingRename;
+    return {
+      root: instance.getPdfPagerSettings().recordFolder,
+      saved: (instance as unknown as { savedData: { recordFolder: string } }).savedData.recordFolder,
+      state: await instance.store.load("Library/books/book.pdf"),
+    };
   },
   mountLog() {
     const opened: string[] = [];

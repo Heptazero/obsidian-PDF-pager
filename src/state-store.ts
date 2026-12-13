@@ -1,7 +1,7 @@
 import { t } from "./i18n.ts";
 import type { App } from "obsidian";
 import {
-  mergeRecords, pathKey, type Bookmark, type DeviceRecord, type EpubLocation, type ReadingSession, type ReadingState,
+  bookmarkPosition, mergeRecords, pathKey, type Bookmark, type DeviceRecord, type EpubLocation, type ReadingSession, type ReadingState,
 } from "./reading-state.ts";
 
 const PLUGIN_ID = "pdf-pager-hz";
@@ -209,12 +209,12 @@ export class StateStore {
     return next;
   }
 
-  private async edit(pdfPath: string, change: (record: DeviceRecord, now: number) => void): Promise<ReadingState> {
+  private async edit(pdfPath: string, change: (record: DeviceRecord, now: number, peers: DeviceRecord[]) => void): Promise<ReadingState> {
     return this.serialize(pdfPath, async () => {
       const record = await this.localRecord(pdfPath);
       const peers = await this.records(pdfPath);
       const now = Math.max(Date.now(), latestTimestamp(record) + 1, ...peers.map((peer) => latestTimestamp(peer) + 1));
-      change(record, now);
+      change(record, now, peers);
       await this.ensureRoot();
       await this.app.vault.adapter.write(this.filePath(pdfPath), JSON.stringify(record, null, 2) + "\n");
       this.own.set(pdfPath, record);
@@ -233,25 +233,42 @@ export class StateStore {
   }
 
   addEpubBookmark(path: string, location: EpubLocation): Promise<ReadingState> {
-    return this.edit(path, (record, now) => {
-      const bookmark: Bookmark = {
-        id: uid(), page: 1, label: `${location.chapter} · ${location.estimated ? "≈" : ""}${(location.percentage * 100).toFixed(1)}%`,
-        epub: { ...location }, updatedAt: now,
-      };
-      record.bookmarks[bookmark.id] = bookmark;
+    return this.writeBookmark(path, {
+      page: 1,
+      label: `${location.chapter} · ${location.estimated ? "≈" : ""}${(location.percentage * 100).toFixed(1)}%`,
+      epub: { ...location },
     });
   }
 
   addBookmark(pdfPath: string, page: number): Promise<ReadingState> {
-    return this.edit(pdfPath, (record, now) => {
-      const bookmark: Bookmark = { id: uid(), page, label: t("第 {0} 页", page), updatedAt: now };
-      record.bookmarks[bookmark.id] = bookmark;
+    return this.writeBookmark(pdfPath, { page, label: t("第 {0} 页", page) });
+  }
+
+  toggleBookmark(pdfPath: string, page: number): Promise<ReadingState> {
+    return this.writeBookmark(pdfPath, { page, label: t("第 {0} 页", page) }, true);
+  }
+
+  private writeBookmark(path: string, location: Pick<Bookmark, "page" | "epub" | "label">, toggle = false): Promise<ReadingState> {
+    const position = bookmarkPosition(location);
+    return this.edit(path, (record, now, peers) => {
+      const existing = mergeRecords([...peers, record], true).bookmarks
+        .filter((item) => bookmarkPosition(item) === position);
+      if (existing.length) {
+        if (toggle) {
+          for (const item of existing) record.bookmarks[item.id] = { ...item, updatedAt: now, deleted: true };
+        }
+      } else {
+        record.bookmarks[position] = { ...location, id: position, updatedAt: now, createdAt: Date.now() };
+      }
     });
   }
 
   deleteBookmark(pdfPath: string, bookmark: Bookmark): Promise<ReadingState> {
-    return this.edit(pdfPath, (record, now) => {
-      record.bookmarks[bookmark.id] = { ...bookmark, updatedAt: now, deleted: true };
+    return this.edit(pdfPath, (record, now, peers) => {
+      const position = bookmarkPosition(bookmark);
+      for (const item of mergeRecords([...peers, record], true).bookmarks) {
+        if (bookmarkPosition(item) === position) record.bookmarks[item.id] = { ...item, updatedAt: now, deleted: true };
+      }
     });
   }
 
@@ -262,6 +279,12 @@ export class StateStore {
       const next = { ...session, updatedAt: Math.max(session.updatedAt, now) };
       if (!previous || next.updatedAt >= previous.updatedAt) record.sessions[session.id] = next;
     });
+  }
+
+  followFolderRename(oldFolder: string, newFolder: string): string | null {
+    if (this.root !== oldFolder && !this.root.startsWith(oldFolder + "/")) return null;
+    this.root = newFolder + this.root.slice(oldFolder.length);
+    return this.root;
   }
 
   async setRoot(root: string): Promise<number> {
