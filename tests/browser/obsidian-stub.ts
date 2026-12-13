@@ -130,6 +130,11 @@ export class Setting {
   }
   setName(value: string): this { this.nameEl.textContent = value; return this; }
   setDesc(value: string): this { this.descriptionEl.textContent = value; return this; }
+  addButton(build: (button: { setButtonText(value: string): { onClick(callback: () => void): void } }) => void): this {
+    const button = this.controlEl.createEl("button");
+    build({ setButtonText: (value) => { button.textContent = value; return { onClick: (callback) => button.addEventListener("click", callback) }; } });
+    return this;
+  }
   addText(build: (input: TestInput) => void): this { build(new TestInput(this.controlEl.createEl("input"))); return this; }
   addToggle(build: (input: TestInput) => void): this { build(new TestInput(this.controlEl.createEl("input", { type: "checkbox" }))); return this; }
   addDropdown(build: (input: TestInput) => void): this { build(new TestInput(this.controlEl.createEl("select"))); return this; }

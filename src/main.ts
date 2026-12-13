@@ -1,3 +1,4 @@
+import { ReaderDiagnostics } from "./reader-diagnostics";
 import { configureLanguage, t } from "./i18n.ts";
 import { FileView, Notice, Platform, Plugin, TFile, TFolder, getLanguage, type App } from "obsidian";
 import {
@@ -14,7 +15,7 @@ import {
 } from "./reading-log-view";
 import { StateStore } from "./state-store";
 import {
-  PdfPagerSettingTab, normalizeRecordFolder, type PdfPagerSettings, type PdfPagerSettingsController,
+  PdfPagerSettingTab, normalizeRecordFolder, openPagerSettings, type PdfPagerSettings, type PdfPagerSettingsController,
 } from "./settings";
 import { centeredScrollLeft, relativeZoom, scaleForNewFloor } from "./zoom";
 import { clampPosition, scrollTopForPosition, sliceCount, sliceIndexAtOffset, sliceOffset, slicePosition } from "./slices";
@@ -261,6 +262,7 @@ class PagerSession implements PagerActions {
     } catch (error) {
       this.armed = true;
       this.restoring = false;
+      this.plugin.reportReaderIssue(t("阅读进度读取"), error);
       new Notice(t("PDF 阅读进度读取失败：{0}", String(error)));
     }
   }
@@ -655,6 +657,8 @@ class PagerSession implements PagerActions {
 
   toggleBar(): void { this.ui.toggleBar(); }
 
+  openSettings(): void { this.plugin.openSettings(); }
+
   toggleFocusMode(): void {
     this.focusMode = !this.focusMode;
     this.plugin.syncFocusMode();
@@ -724,6 +728,15 @@ class PagerSession implements PagerActions {
 
 export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsController {
   store!: StateStore;
+  private diagnostics!: ReaderDiagnostics;
+
+  reportReaderIssue(operation: string, error: unknown): void {
+    this.diagnostics?.record(operation, error);
+  }
+
+  openReaderDiagnostics(): void { this.diagnostics.open(); }
+
+  openSettings(): void { openPagerSettings(this.app, this.manifest.id); }
   private sessions = new Map<FileView, PagerSession>();
   private focusDocuments = new Set<Document>();
   private data!: PdfPagerSettings;
@@ -734,6 +747,15 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
 
   async onload(): Promise<void> {
     configureLanguage(getLanguage());
+    this.diagnostics = new ReaderDiagnostics(this.app, this.manifest.version);
+    try { await this.startReader(); }
+    catch (error) {
+      this.reportReaderIssue(t("插件启动"), error);
+      throw error;
+    }
+  }
+
+  private async startReader(): Promise<void> {
     const loaded: unknown = await this.loadData();
     const saved = loaded && typeof loaded === "object" ? loaded as Partial<PdfPagerSettings> : {};
     const defaultFolder = `${this.app.vault.configDir}/plugins/${this.manifest.id}/records`;
@@ -759,7 +781,9 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
       pdfTapPaging: saved.pdfTapPaging === true,
     };
     this.store = new StateStore(this.app, recordFolder);
-    await this.store.migrateReadableFileNames();
+    try { await this.store.migrateReadableFileNames(); }
+    catch (error) { this.reportReaderIssue(t("阅读记录迁移"), error); }
+    this.addCommand({ id: "open-reader-diagnostics", name: t("查看阅读器诊断"), callback: () => this.openReaderDiagnostics() });
     this.addSettingTab(new PdfPagerSettingTab(this.app, this));
     this.registerView(READING_LOG_VIEW, (leaf) => new ReadingLogView(leaf, this));
     this.registerView(EPUB_VIEW, (leaf) => new EpubReaderView(leaf, this));
@@ -806,7 +830,10 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
         await Promise.all([...this.sessions.values()].map((session) => session.renamed(oldPath, newPath)));
         this.refreshReadingLog(true);
         this.scan();
-      }).catch((error) => { new Notice(t("PDF 阅读记录迁移失败：{0}", String(error))); });
+      }).catch((error) => {
+        this.reportReaderIssue(t("阅读记录迁移"), error);
+        new Notice(t("PDF 阅读记录迁移失败：{0}", String(error)));
+      });
     }));
     this.addCommand({ id: "toggle-controls", name: t("PDF：显示或隐藏翻页控制"), checkCallback: (checking) => {
       const session = this.activeSession();

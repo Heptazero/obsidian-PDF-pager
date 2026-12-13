@@ -6,6 +6,7 @@ import { bindPdfTapPaging } from "../../src/pdf-tap-paging";
 import { PagerUi } from "../../src/pager-ui";
 import { normalizeRecordFolder } from "../../src/settings";
 import PdfPagerPlugin from "../../src/main";
+import { openPagerSettings } from "../../src/settings";
 import { createReadingSession, localDayKey, shiftDay } from "../../src/reading-log";
 import { ReadingLogView } from "../../src/reading-log-view";
 import { FileView, Platform, TFolder, getLanguage } from "./obsidian-stub";
@@ -18,7 +19,9 @@ const folders = new Set<string>();
 const fontFiles = new Map<string, ArrayBuffer>();
 const listeners = new Map<string, Array<() => void>>();
 const vaultListeners = new Map<string, Array<(file: unknown, oldPath: string) => void>>();
+const settingEvents: string[] = [];
 const app = {
+  setting: { open: () => settingEvents.push("open"), openTabById: (id: string) => settingEvents.push(id) },
   loadLocalStorage: (key: string) => storage.get(key),
   saveLocalStorage: (key: string, value: unknown) => storage.set(key, value),
   vault: {
@@ -54,14 +57,14 @@ const app = {
   },
 };
 const store = new StateStore(app as never, "records");
-const plugin = { app, store, manifest: { id: "pdf-pager-hz" }, readingIdleMs: 300000, readingDayEndMinutes: 0, refreshReadingLog() {}, syncFocusMode() {}, openReadingLog() {} };
+const plugin = { app, store, manifest: { id: "pdf-pager-hz" }, readingIdleMs: 300000, readingDayEndMinutes: 0, refreshReadingLog() {}, reportReaderIssue() {}, openSettings: () => openPagerSettings(app as never, "pdf-pager-hz"), syncFocusMode() {}, openReadingLog() {} };
 let active = true;
 const view = new EpubReaderView({ app } as never, plugin as never);
 const file = { path: "fixture.epub", basename: "测试电子书", extension: "epub" };
 view.file = file as never;
 (window as unknown as Record<string, unknown>).notices = [];
 (window as unknown as Record<string, unknown>).harness = {
-  view, store, files, storage,
+  view, store, files, storage, settingEvents,
   mobile: () => {
     Platform.isMobile = true;
     document.body.classList.add("is-mobile");
@@ -97,7 +100,7 @@ Object.assign((window as unknown as { harness: object }).harness, {
     let focus = false;
     ui = new PagerUi(app as never, native as never, {
       previous: noop, next: noop, goTo: noop, addBookmark: noop, deleteBookmark: async () => [],
-      fit: noop, width: noop, openReadingNote: noop, openReadingLog: noop,
+      fit: noop, width: noop, openReadingNote: noop, openReadingLog: noop, openSettings: plugin.openSettings,
       toggleFocusMode: () => { focus = !focus; ui.setFocusMode(focus, focus); },
     });
     const state = { bookmarks: withBookmark ? [{ id: "test", label: "Page 12", page: 12, updatedAt: 1 }] : [] };
@@ -125,9 +128,29 @@ Object.assign((window as unknown as { harness: object }).harness, {
     return { manageTypes: () => host.manageTypes(), close: () => { log.unload(); log.contentEl.remove(); } };
   },
   async initializePlugin() {
-    const instance = new PdfPagerPlugin(app as never, { id: "pdf-pager-hz" } as never);
+    const instance = new PdfPagerPlugin(app as never, { id: "pdf-pager-hz", version: "test" } as never);
     await instance.onload();
     return instance;
+  },
+  async exerciseDiagnosticStartup() {
+    const instance = new PdfPagerPlugin(app as never, { id: "pdf-pager-hz", version: "test-diagnostic" } as never);
+    const enumerate = app.vault.adapter.list;
+    const root = ".obsidian/plugins/pdf-pager-hz/records";
+    folders.add(root);
+    app.vault.adapter.list = async (path) => {
+      if (path === root) throw Error("Fixture records are temporarily unavailable");
+      return enumerate(path);
+    };
+    try { await instance.onload(); }
+    finally { app.vault.adapter.list = enumerate; folders.delete(root); }
+    instance.onunload();
+    instance.unload();
+    // The same diagnostic must be available after the next plugin load.
+    const restarted = new PdfPagerPlugin(app as never, { id: "pdf-pager-hz", version: "test" } as never);
+    await restarted.onload();
+    const tab = restarted.settingsTabs[0] as unknown as { display(): void; containerEl: HTMLElement };
+    tab.display();
+    document.body.append(tab.containerEl);
   },
   async exerciseFolderMoves(instance: PdfPagerPlugin) {
     await instance.updateRecordFolder("Resource/reader-data");

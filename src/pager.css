@@ -19,6 +19,13 @@
   overflow: visible;
 }
 
+.workspace-leaf-content[data-type="pdf-pager-epub"] > .view-content.epub-pager {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+}
+
 .epub-pager-viewport {
   top: var(--epub-viewport-top-offset, 0px);
   background: inherit;
@@ -1007,4 +1014,12 @@ body.pdf-pager-focus-mode .pdf-pager-focus-active .pdf-viewer-container::-webkit
   justify-content: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.pager-reader-diagnostics {
+  max-height: 52dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
 }

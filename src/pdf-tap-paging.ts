@@ -55,17 +55,13 @@ export function bindPdfTapPaging(
     else turn(zone);
   }
 
-  container.addEventListener("touchstart", start, { passive: true });
-  container.addEventListener("touchmove", move, { passive: true });
-  container.addEventListener("touchend", end, { passive: true });
-  container.addEventListener("touchcancel", cancel, { passive: true });
-  container.addEventListener("contextmenu", cancel);
+  // Text-layer and selection handlers may stop the event before it bubbles.
+  const listeners = { touchstart: start, touchmove: move, touchend: end, touchcancel: cancel, contextmenu: cancel };
+  for (const [type, listener] of Object.entries(listeners)) {
+    container.addEventListener(type, listener as EventListener, { passive: true, capture: true });
+  }
   return () => {
     cancel();
-    container.removeEventListener("touchstart", start);
-    container.removeEventListener("touchmove", move);
-    container.removeEventListener("touchend", end);
-    container.removeEventListener("touchcancel", cancel);
-    container.removeEventListener("contextmenu", cancel);
+    for (const [type, listener] of Object.entries(listeners)) container.removeEventListener(type, listener as EventListener, true);
   };
 }
