@@ -9,7 +9,7 @@ import PdfPagerPlugin from "../../src/main";
 import { openPagerSettings } from "../../src/settings";
 import { createReadingSession, localDayKey, shiftDay } from "../../src/reading-log";
 import { ReadingLogView } from "../../src/reading-log-view";
-import { FileView, Platform, TFolder, getLanguage } from "./obsidian-stub";
+import { FileView, Platform, TFile, TFolder, getLanguage } from "./obsidian-stub";
 
 configureLanguage(getLanguage());
 
@@ -107,6 +107,47 @@ Object.assign((window as unknown as { harness: object }).harness, {
     ui.setFile("fixture.pdf", state, 100);
     ui.update(12, 100, state);
     (window as unknown as { unmountPdf: () => void }).unmountPdf = () => { ui.destroy(); native.contentEl.remove(); };
+  },
+  async mountPdfWithDeferredSibling() {
+    Platform.isMobile = true;
+    document.body.classList.add("is-mobile");
+    view.contentEl.remove();
+    const unopened = {
+      isDeferred: true,
+      view: { getViewType: () => "pdf", containerEl: document.createElement("div") },
+    };
+    const pdfLeaf = { app, getViewState: () => ({ state: { file: "fixture.pdf" } }) };
+    const native = new FileView(pdfLeaf);
+    native.file = Object.assign(new TFile(), { path: "fixture.pdf", extension: "pdf" });
+    const viewer = {
+      container: native.contentEl,
+      pdfDocument: { numPages: 3 },
+      currentPageNumber: 1,
+      currentScale: 1,
+      currentScaleValue: "page-fit",
+      scrollMode: 0,
+      spreadMode: 0,
+      getPageView: () => undefined,
+    };
+    Object.assign(native, {
+      getViewType: () => "pdf",
+      viewer: { child: { pdfViewer: { pdfViewer: viewer, eventBus: { on() {}, off() {} } } } },
+    });
+    const appWithPdf = {
+      ...app,
+      workspace: {
+        ...app.workspace,
+        getLeavesOfType: (type: string) => type === "pdf" ? [unopened, { view: native }] : [],
+        getActiveViewOfType: (type: typeof FileView) => type === FileView ? native : null,
+        onLayoutReady: (callback: () => void) => callback(),
+      },
+    };
+    const instance = new PdfPagerPlugin(appWithPdf as never, { id: "pdf-pager-hz", version: "test" } as never);
+    await instance.onload();
+    return {
+      tapPaging: instance.getPdfPagerSettings().pdfTapPaging,
+      unopenedControls: unopened.view.containerEl.childElementCount,
+    };
   },
   async mountEnglishLog() {
     const today = localDayKey();

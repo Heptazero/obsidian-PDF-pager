@@ -559,6 +559,16 @@ try {
   await diagnostic.getByRole("button", { name: "View diagnostics", exact: true }).tap();
   assert.match(await diagnostic.locator(".pager-reader-diagnostics").innerText(), /test-diagnostic · Reading record migration[\s\S]+Fixture records are temporarily unavailable/);
   await diagnostic.close();
+  const mobilePdf = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  mobilePdf.on("pageerror", (error) => errors.push(error.message));
+  await mobilePdf.goto(origin);
+  const pdfState = await mobilePdf.evaluate(() => window.harness.mountPdfWithDeferredSibling());
+  assert.deepEqual(pdfState, { tapPaging: false, unopenedControls: 0 });
+  const railOnPdf = mobilePdf.locator(".pager-reader-rail");
+  await railOnPdf.getByText("1/3", { exact: true }).waitFor();
+  await railOnPdf.getByRole("button", { name: "下一页", exact: true }).tap();
+  await railOnPdf.getByText("2/3", { exact: true }).waitFor();
+  await mobilePdf.close();
   const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   desktop.on("pageerror", (error) => errors.push(error.message));
   await desktop.goto(`${origin}/?language=en`);
