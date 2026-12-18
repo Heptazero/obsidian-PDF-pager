@@ -895,7 +895,10 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     // Repair only a missing handler; an active reader keeps ownership.
     try { ensureEpubRegistration(this.app, EPUB_VIEW, () => this.registerExtensions(["epub"], EPUB_VIEW)); }
     catch { /* Keep PDF sessions available; the repair command reports registration failures. */ }
-    const views = new Set(this.app.workspace.getLeavesOfType("pdf").map((leaf) => leaf.view as FileView));
+    // A deferred leaf can report "pdf" before its FileView exists.
+    const views = new Set(this.app.workspace.getLeavesOfType("pdf")
+      .map((leaf) => leaf.view)
+      .filter((view): view is FileView => view instanceof FileView));
     for (const view of views) {
       const existing = this.sessions.get(view);
       if (existing) void existing.ensureAttached();
