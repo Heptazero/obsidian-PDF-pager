@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a problem with Pager HZ.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English and Chinese are welcome. Use a synthetic example. Remove private paths, tokens and reading data.
+  - type: input
+    id: versions
+    attributes:
+      label: Pager HZ version, Obsidian version and operating system
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include PDF or EPUB, device orientation and how you opened the book when relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened?
+    validations:
+      required: true

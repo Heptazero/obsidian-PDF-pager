@@ -1,0 +1,28 @@
+{
+  "name": "pdf-pager-hz",
+  "private": true,
+  "version": "0.1.23",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:epub-browser": "node tests/epub-browser.mjs",
+    "lint": "eslint src",
+    "build": "npm run typecheck && node esbuild.config.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.0.0",
+    "eslint-plugin-obsidianmd": "latest",
+    "obsidian": "latest",
+    "playwright": "1.56.1",
+    "typescript": "^5.5.0"
+  },
+  "dependencies": {
+    "epubjs": "0.3.93"
+  },
+  "overrides": {
+    "@xmldom/xmldom": "0.9.12"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "title": "Easier navigation in long books",
+  "features": ["Search chapter titles from the EPUB reading panel."],
+  "improvements": ["See the date beside each bookmark."],
+  "fixes": ["Rotating your phone keeps the current PDF page centered."],
+  "upgrade": ["Reopen the book to refresh the chapter list."],
+  "credits": ["Thanks to the readers who tested landscape mode."]
+}

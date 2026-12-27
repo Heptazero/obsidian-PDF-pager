@@ -1,0 +1,20 @@
+#!/bin/sh
+# A file holds a Git commit message. Standard input holds one PR title.
+set -eu
+LC_ALL=C awk '
+  function reject(reason) {
+    print "Pager HZ: " reason > "/dev/stderr"
+    failed = 1
+    exit 1
+  }
+  FILENAME != "-" && /^#/ { next }
+  /[^ -~]/ { reject("Use plain ASCII English without emoji throughout the message.") }
+  ++lines == 1 {
+    if (length > 72) reject("Keep the subject within 72 characters.")
+    if ($0 !~ /^(feat|fix|docs|test|refactor|perf|style|build|ci|chore|revert)(\([a-z0-9][a-z0-9-]*\))?!?: [A-Za-z]/ || /[. ]$/)
+      reject("Expected a Conventional Commit such as fix(pdf): preserve zoom")
+  }
+  lines > 1 && FILENAME == "-" { reject("Use a single line for the PR title.") }
+  lines == 2 && NF { reject("Separate the subject and body with a blank line.") }
+  END { if (!failed && !lines) reject("A subject is required.") }
+' "$1"

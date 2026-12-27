@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement to Pager HZ.
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: English and Chinese are welcome. Mention the device and book format if relevant. Use fictional examples.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: How would you like it to work?
+      description: A short example of the reading experience is enough.
+    validations:
+      required: true

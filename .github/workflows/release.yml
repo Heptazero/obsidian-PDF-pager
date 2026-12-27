@@ -1,0 +1,62 @@
+name: Build and attest release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check release version
+        run: |
+          node --input-type=commonjs -e '
+            const version = process.env.GITHUB_REF_NAME;
+            const manifest = require("./manifest.json");
+            const lock = require("./package-lock.json");
+            if (lock.version !== version || lock.packages[""].version !== version ||
+                manifest.version !== version || require("./package.json").version !== version ||
+                require("./versions.json")[version] !== manifest.minAppVersion) {
+              throw new Error("Release tag must match the plugin version files");
+            }
+          '
+      - name: Validate and preview release notes
+        run: |
+          node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/preview.md"
+          head -n 1 "$RUNNER_TEMP/preview.md" > "$RUNNER_TEMP/title.txt"
+          tail -n +3 "$RUNNER_TEMP/preview.md" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/preview.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and test
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+      - name: Attest the release files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            main.js
+            styles.css
+            manifest.json
+      - name: Publish the attested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" main.js styles.css manifest.json \
+            --verify-tag --title "$(cat "$RUNNER_TEMP/title.txt")" --notes-file "$RUNNER_TEMP/notes.md"
