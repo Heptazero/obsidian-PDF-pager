@@ -102,6 +102,9 @@ try {
   const frame = page.locator("iframe");
   assert.equal(await frame.getAttribute("sandbox"), "allow-same-origin");
   assert.equal(await frame.evaluate((element) => element.contentDocument.body.dataset.executed), undefined);
+  // The first relocation can arrive after rendition.display() resolves.
+  await page.waitForFunction(() => !!window.harness.view.location?.cfi && !window.harness.view.reformatting,
+    undefined, { timeout: 5000 });
   for (let attempt = 0; attempt < 4; attempt++) {
     const before = await page.evaluate(() => {
       const view = window.harness.view;
