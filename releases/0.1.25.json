@@ -1,0 +1,18 @@
+{
+  "title": "Keep phone navigation out of the way while reading",
+  "fixes": [
+    "PDF and EPUB focus mode now hides the native phone navigation buttons in Obsidian 1.16. Leaving the reader restores navigation.",
+    "Reading settings leave room for bottom controls outside focus mode, including after rotation.",
+    "Short chapter titles in the EPUB table of contents stay on one line when space allows.",
+    "Restored PDF tabs can load controls even if the header is unavailable at startup."
+  ],
+  "improvements": [
+    "PDF tap-to-turn and mobile reading log padding now stay on each device.",
+    "Manual book links are stored with reading records. Conflicting links require a choice before settlement.",
+    "Reader diagnostics separate the current session from older errors."
+  ],
+  "upgrade": [
+    "Existing record folders stay in use. If no folder was configured, new records go to 99_assets/plugin-data/pdf-pager/ and older plugin records remain readable.",
+    "Back up settings and records before upgrading. Sync the records folder including pager-note-links/ and update other devices before editing shared links."
+  ]
+}
