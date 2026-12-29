@@ -357,3 +357,78 @@ test("bookmarks share one stored position and the PDF toggle removes synced copi
   await b.addEpubBookmark("Book.epub", { ...position, percentage: 0.11 });
   assert.equal((await a.load("Book.epub")).bookmarks.length, 1);
 });
+
+test("an unreadable destination cannot replace newer progress during migration or rename", async () => {
+  for (const action of ["filename", "folder", "rename"]) {
+    const adapter = new MemoryAdapter();
+    const root = "test-records";
+    const device = "fixture-device";
+    const path = "Books/Sample.pdf";
+    const store = new StateStore(memoryApp(adapter, new Map([["pdf-pager-hz:device:test-vault", device]])), root);
+    const nextPath = action === "rename" ? "Books/Moved.pdf" : path;
+    const nextRoot = action === "folder" ? "archive" : root;
+    const source = root + "/" + pathKey(path) + "-" + device + ".json";
+    const target = nextRoot + "/" + recordFileName(nextPath, device);
+    const record = (pdfPath: string, page: number) => JSON.stringify({
+      version: 1, deviceId: device, pdfPath, progress: { page, updatedAt: page }, bookmarks: {}, sessions: {},
+    });
+    adapter.folders.add(root);
+    adapter.folders.add(nextRoot);
+    adapter.files.set(source, record(path, 12));
+    adapter.files.set(target, record(nextPath, 19));
+    const read = adapter.read.bind(adapter);
+    adapter.read = async (key) => {
+      if (key === target) throw new Error("temporarily unavailable");
+      return read(key);
+    };
+    const migrate = () => action === "filename" ? store.migrateReadableFileNames()
+      : action === "folder" ? store.setRoot(nextRoot) : store.rename(path, nextPath);
+    if (action === "filename") assert.equal(await migrate(), 0);
+    else await assert.rejects(migrate(), /temporarily unavailable/);
+    assert.equal(adapter.files.get(target), record(nextPath, 19));
+    assert.equal(adapter.files.get(source), record(path, 12));
+    adapter.read = read;
+    await migrate();
+    await migrate();
+    assert.equal((await store.load(nextPath)).progress?.page, 19);
+    assert.equal(adapter.files.has(source), action === "folder");
+  }
+});
+
+test("invalid, mismatched or unverified migration targets never cause source removal", async () => {
+  const root = "test-records";
+  const device = "fictional-device";
+  const pdfPath = "Samples/Test.epub";
+  const source = root + "/" + pathKey(pdfPath) + "-" + device + ".json";
+  const target = root + "/" + recordFileName(pdfPath, device);
+  const old = { version: 1, deviceId: device, pdfPath, bookmarks: {}, sessions: {} };
+  for (const conflict of ["{", JSON.stringify({ ...old, deviceId: "other-device" }),
+    JSON.stringify({ ...old, pdfPath: "Samples/Other.epub" }), undefined]) {
+    const adapter = new MemoryAdapter();
+    const store = new StateStore(memoryApp(adapter, new Map()), root);
+    adapter.folders.add(root);
+    adapter.files.set(source, JSON.stringify(old));
+    if (conflict !== undefined) adapter.files.set(target, conflict);
+    else adapter.write = async () => { adapter.files.set(target, "incomplete"); };
+    assert.equal(await store.migrateReadableFileNames(), 0);
+    assert.equal(adapter.files.get(source), JSON.stringify(old));
+    assert.equal(adapter.files.get(target), conflict ?? "incomplete");
+  }
+});
+
+test("switching folders stops on unreadable source records and retries after recovery", async () => {
+  const adapter = new MemoryAdapter();
+  const store = new StateStore(memoryApp(adapter, new Map()), "old");
+  await store.recordProgress("Samples/Test.pdf", 19);
+  const [source] = adapter.files.keys();
+  const read = adapter.read.bind(adapter);
+  adapter.read = async () => { throw new Error("sync pending"); };
+  await assert.rejects(store.setRoot("new"));
+  assert.equal(adapter.files.size, 1);
+  adapter.read = read;
+  await store.recordProgress("Samples/Test.pdf", 20);
+  assert.equal(JSON.parse(await read(source)).progress.page, 20);
+  assert.equal(await store.setRoot("new"), 1);
+  assert.equal(await store.setRoot("new"), 0);
+  assert.equal(adapter.files.size, 2);
+});

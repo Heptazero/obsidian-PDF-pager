@@ -121,6 +121,7 @@ export class StateStore {
   private async rootRecords(
     root: string,
     accepts: (fileName: string) => boolean = () => true,
+    requireReadable = false,
   ): Promise<Array<{ file: string; record: DeviceRecord }>> {
     if (!await this.app.vault.adapter.exists(root)) return [];
     const files = (await this.app.vault.adapter.list(root)).files.filter((file) => {
@@ -128,12 +129,11 @@ export class StateStore {
       return file.endsWith(".json") && accepts(fileName);
     });
     const entries = await Promise.all(files.map(async (file) => {
-      try {
-        const record = parseRecord(await this.app.vault.adapter.read(file));
-        return record ? { file, record } : null;
-      } catch {
-        return null;
+      const record = await this.app.vault.adapter.read(file).then(parseRecord).catch(() => null);
+      if (!record && requireReadable && /(?:^[0-9a-f]{16}-|__[0-9a-f]{16}__)/.test(file.slice(root.length + 1))) {
+        throw new Error(t("源阅读记录无法读取，已停止切换目录"));
       }
+      return record ? { file, record } : null;
     }));
     return entries.filter((entry): entry is { file: string; record: DeviceRecord } => entry !== null);
   }
@@ -287,39 +287,49 @@ export class StateStore {
     return this.root;
   }
 
+  // Only an absent destination can be treated as an empty record. A sync
+  // provider can list an existing file before its contents are readable.
+  private async writeMigratedRecord(destination: string, incoming: DeviceRecord): Promise<DeviceRecord> {
+    const adapter = this.app.vault.adapter;
+    let merged = incoming;
+    if (await adapter.exists(destination)) {
+      const existing = parseRecord(await adapter.read(destination));
+      if (!existing || existing.deviceId !== incoming.deviceId
+        || existing.pdfPath.normalize("NFC") !== incoming.pdfPath.normalize("NFC")) {
+        throw new Error(t("目标阅读记录无效或不匹配，已停止迁移"));
+      }
+      merged = mergeDeviceRecords(existing, incoming);
+    }
+    const contents = JSON.stringify(merged, null, 2) + "\n";
+    await adapter.write(destination, contents);
+    if (await adapter.read(destination) !== contents) {
+      throw new Error(t("无法确认目标阅读记录已保存，已保留原记录"));
+    }
+    return merged;
+  }
+
   async setRoot(root: string): Promise<number> {
     await Promise.all([...this.pending.values()].map((pending) => pending.catch(() => undefined)));
     if (root === this.root) return 0;
     const sourceRoots = this.readRoots();
     const records = new Map<string, DeviceRecord>();
     for (const source of sourceRoots) {
-      for (const { record } of await this.rootRecords(source)) {
+      for (const { record } of await this.rootRecords(source, undefined, true)) {
         const key = `${record.pdfPath.normalize("NFC")}\0${record.deviceId}`;
         const current = records.get(key);
         records.set(key, current ? mergeDeviceRecords(current, record) : record);
       }
     }
-    const previousRoot = this.root;
     const nextOwn = new Map<string, DeviceRecord>();
-    this.root = root;
-    try {
-      await this.ensureRoot();
-      for (const record of records.values()) {
-        const destination = this.filePath(record.pdfPath, record.deviceId);
-        let merged = record;
-        try {
-          const existing = parseRecord(await this.app.vault.adapter.read(destination));
-          if (existing) merged = mergeDeviceRecords(existing, record);
-        } catch { /* Destination does not exist yet. */ }
-        await this.app.vault.adapter.write(destination, JSON.stringify(merged, null, 2) + "\n");
-        if (record.deviceId === this.device) nextOwn.set(record.pdfPath, merged);
-      }
-      for (const [pdfPath, record] of nextOwn) this.own.set(pdfPath, record);
-      return records.size;
-    } catch (error) {
-      this.root = previousRoot;
-      throw error;
+    await this.ensureFolder(root);
+    for (const record of records.values()) {
+      const destination = this.filePath(record.pdfPath, record.deviceId, root);
+      const merged = await this.writeMigratedRecord(destination, record);
+      if (record.deviceId === this.device) nextOwn.set(record.pdfPath, merged);
     }
+    this.root = root;
+    for (const [pdfPath, record] of nextOwn) this.own.set(pdfPath, record);
+    return records.size;
   }
 
   async migrateReadableFileNames(): Promise<number> {
@@ -328,16 +338,11 @@ export class StateStore {
     for (const root of this.readRoots()) {
       for (const { file, record } of await this.rootRecords(root)) {
         const destination = this.filePath(record.pdfPath, record.deviceId, root);
-        if (file === destination) continue;
+        // Never move a sync conflict or a different book that happens to
+        // contain a valid record. Only migrate the known legacy filename.
+        if (file !== `${root}/${pathKey(record.pdfPath)}-${record.deviceId}.json`) continue;
         try {
-          let merged = record;
-          try {
-            const existing = parseRecord(await this.app.vault.adapter.read(destination));
-            if (existing?.pdfPath === record.pdfPath && existing.deviceId === record.deviceId) {
-              merged = mergeDeviceRecords(existing, record);
-            }
-          } catch { /* The readable destination does not exist yet. */ }
-          await this.app.vault.adapter.write(destination, JSON.stringify(merged, null, 2) + "\n");
+          const merged = await this.writeMigratedRecord(destination, record);
           await this.app.vault.adapter.remove(file);
           if (root === this.root && record.deviceId === this.device) this.own.set(record.pdfPath, merged);
           migrated += 1;
@@ -353,17 +358,8 @@ export class StateStore {
     if (records.length === 0) return;
     await this.ensureRoot();
     for (const record of records) {
-      const from = this.filePath(oldPath, record.deviceId);
       const to = this.filePath(newPath, record.deviceId);
-      const renamed = { ...record, pdfPath: newPath };
-      try {
-        const existing = parseRecord(await this.app.vault.adapter.read(to));
-        if (existing?.pdfPath === newPath) {
-          Object.assign(renamed, mergeDeviceRecords(existing, renamed));
-        }
-      } catch { /* No destination record yet. */ }
-      await this.app.vault.adapter.write(to, JSON.stringify(renamed, null, 2) + "\n");
-      if (from !== to && await this.app.vault.adapter.exists(from)) await this.app.vault.adapter.remove(from);
+      const renamed = await this.writeMigratedRecord(to, { ...record, pdfPath: newPath });
       for (const root of this.readRoots()) {
         for (const entry of await this.rootRecords(root)) {
           if (entry.file !== to && entry.record.deviceId === record.deviceId
