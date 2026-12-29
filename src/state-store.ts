@@ -5,7 +5,11 @@ import {
 } from "./reading-state.ts";
 
 const PLUGIN_ID = "pdf-pager-hz";
-const LEGACY_ROOT = "99_assets/plugin-data/pdf-pager";
+export const DEFAULT_RECORD_FOLDER = "99_assets/plugin-data/pdf-pager";
+
+export function pluginRecordFolder(app: App): string {
+  return `${app.vault.configDir}/plugins/${PLUGIN_ID}/records`;
+}
 
 function safeFileStem(pdfPath: string): string {
   const fileName = pdfPath.normalize("NFC").split("/").pop() ?? "";
@@ -99,19 +103,17 @@ export class StateStore {
   private readonly device: string;
   private readonly app: App;
   private root: string;
-  private readonly defaultRoot: string;
   private own = new Map<string, DeviceRecord>();
   private pending = new Map<string, Promise<unknown>>();
 
   constructor(app: App, root?: string) {
     this.app = app;
     this.device = deviceId(app);
-    this.defaultRoot = `${app.vault.configDir}/plugins/${PLUGIN_ID}/records`;
-    this.root = root ?? this.defaultRoot;
+    this.root = root?.trim() || DEFAULT_RECORD_FOLDER;
   }
 
   private readRoots(): string[] {
-    return [...new Set([this.root, this.defaultRoot, LEGACY_ROOT])];
+    return [...new Set([this.root, pluginRecordFolder(this.app), DEFAULT_RECORD_FOLDER])];
   }
 
   private filePath(pdfPath: string, device = this.device, root = this.root): string {
@@ -308,7 +310,7 @@ export class StateStore {
     return merged;
   }
 
-  async setRoot(root: string): Promise<number> {
+  async setRoot(root: string, beforeSwitch?: () => Promise<void>): Promise<number> {
     await Promise.all([...this.pending.values()].map((pending) => pending.catch(() => undefined)));
     if (root === this.root) return 0;
     const sourceRoots = this.readRoots();
@@ -321,12 +323,13 @@ export class StateStore {
       }
     }
     const nextOwn = new Map<string, DeviceRecord>();
-    await this.ensureFolder(root);
+    if (records.size) await this.ensureFolder(root);
     for (const record of records.values()) {
       const destination = this.filePath(record.pdfPath, record.deviceId, root);
       const merged = await this.writeMigratedRecord(destination, record);
       if (record.deviceId === this.device) nextOwn.set(record.pdfPath, merged);
     }
+    await beforeSwitch?.();
     this.root = root;
     for (const [pdfPath, record] of nextOwn) this.own.set(pdfPath, record);
     return records.size;

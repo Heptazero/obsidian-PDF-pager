@@ -1,3 +1,5 @@
+import { DEFAULT_RECORD_FOLDER } from "./state-store";
+import type { DevicePreferences } from "./device-preferences";
 import { t, uiLocale } from "./i18n.ts";
 import {
   AbstractInputSuggest, Notice, Platform, PluginSettingTab, Setting, normalizePath, type App, type Plugin,
@@ -18,17 +20,16 @@ export function openPagerSettings(app: App, pluginId: string): void {
   }
 }
 
-export interface PdfPagerSettings {
-  version: 5;
-  noteLinks: Record<string, string>;
+export interface SharedSettings {
+  version: 6;
   readingTypes: string[];
   recordFolder: string;
   idleMinutes: number;
   sessionMergeMinutes: number;
   dayEndMinutes: number;
-  mobileLogBottomPadding: number;
-  pdfTapPaging: boolean;
 }
+
+export type PdfPagerSettings = SharedSettings & DevicePreferences;
 
 export interface PdfPagerSettingsController {
   getPdfPagerSettings(): PdfPagerSettings;
@@ -142,7 +143,7 @@ export class PdfPagerSettingTab extends PluginSettingTab {
       .setName(t("阅读记录目录"))
       .setDesc(t("相对于 Vault 根目录的文件夹路径，例如 99_assets/plugin-data/pdf-pager。整库搬迁时保留此目录和插件设置，即可继续读取记录。修改目录会复制现有记录；多设备应使用相同相对路径并同步此目录。"));
     folderSetting.addText((text) => {
-      text.setValue(settings.recordFolder).setPlaceholder("99_assets/plugin-data/reading-records");
+      text.setValue(settings.recordFolder).setPlaceholder(DEFAULT_RECORD_FOLDER);
       text.inputEl.setAttr("aria-label", t("阅读记录文件夹路径"));
       const apply = async (value: string) => {
         try {
@@ -228,7 +229,10 @@ export class PdfPagerSettingTab extends PluginSettingTab {
             if (saveTimer !== null) window.clearTimeout(saveTimer);
             saveTimer = window.setTimeout(() => {
               saveTimer = null;
-              void this.controller.updateMobileLogBottomPadding(value);
+              void this.controller.updateMobileLogBottomPadding(value).catch(() => {
+                slider.setValue(this.controller.getPdfPagerSettings().mobileLogBottomPadding);
+                new Notice(t("无法确认本机阅读设置已保存"));
+              });
             }, 150);
           });
       });

@@ -1,4 +1,11 @@
 const english = {
+  "书籍关联有冲突，请重新选择笔记": "Conflicting reading note links. Select the note again.",
+  "无法读取本机阅读设置": "Could not read the reading preferences on this device.",
+  "无法确认本机阅读设置已保存": "Could not verify the reading preferences on this device.",
+  "书籍关联记录无效，已保留原文件": "The reading note data could not be verified. Existing files were kept.",
+  "书籍笔记关联": "Reading note links",
+  "本机阅读设置": "Device reading preferences",
+  "设置已变更，请重新加载插件": "Settings changed elsewhere. Reload the plugin before saving.",
   "阅读器诊断": "Reader diagnostics",
   "查看诊断": "View diagnostics",
   "查看阅读器诊断": "View reader diagnostics",

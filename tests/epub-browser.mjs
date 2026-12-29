@@ -83,7 +83,7 @@ try {
   await page.locator('[aria-label="自动"]').click();
   await page.waitForFunction(() => !window.harness.view.reformatting);
   await page.locator('[aria-label="展开阅读设置"]').click();
-  await page.screenshot({ path: "/tmp/pager-hz-epub-book-spread.png" });
+  await page.screenshot({ path: path.join(directory, "pager-hz-epub-book-spread.png") });
   await page.locator('[aria-label="展开阅读设置"]').click();
   await page.locator('[aria-label="单栏"]').click();
   await page.waitForFunction(() => !window.harness.view.reformatting && window.harness.view.rendition._layout.divisor === 1);
@@ -190,7 +190,7 @@ try {
   await page.locator(".mobile-toolbar").evaluate((element) => element.parentElement.remove());
   await page.evaluate(() => window.harness.layoutChanged());
   await page.waitForFunction(() => !window.harness.view.reformatting);
-  await page.screenshot({ path: "/tmp/pager-hz-epub-mobile-spread.png" });
+  await page.screenshot({ path: path.join(directory, "pager-hz-epub-mobile-spread.png") });
   await page.evaluate(() => {
     const host = document.querySelector("#host");
     const header = host.createDiv("view-header");
@@ -246,7 +246,7 @@ try {
     return rect.right >= 0 && rect.left <= frame.clientWidth && rect.bottom >= 0 && rect.top <= frame.clientHeight;
   }, saved.cfi);
   assert.ok(anchorVisible, "the original text anchor remains visible after rotation and font change");
-  await page.screenshot({ path: "/tmp/pdf-pager-epub-portrait.png" });
+  await page.screenshot({ path: path.join(directory, "pdf-pager-epub-portrait.png") });
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(700);
   await page.waitForFunction(() => !window.harness.view.reformatting);
@@ -366,7 +366,7 @@ try {
   await page.evaluate(() => window.resumeIndex());
   await page.waitForFunction(() => window.harness.view.indexReady);
   assert.equal(await page.evaluate(() => window.harness.view.location.estimated), undefined);
-  await page.screenshot({ path: "/tmp/pdf-pager-epub-landscape.png" });
+  await page.screenshot({ path: path.join(directory, "pdf-pager-epub-landscape.png") });
   await page.locator('[aria-label="展开阅读设置"]').click();
   const panel = await page.locator(".epub-pager-panel").boundingBox();
   assert.ok(panel.x >= 0 && panel.y >= 0 && panel.x + panel.width <= 844 && panel.y + panel.height <= 390, "reading controls stay within the landscape viewport");
@@ -475,7 +475,7 @@ try {
   await english.goto(`${origin}/?language=en`);
   await english.evaluate(() => {
     const normalize = window.harness.normalizeRecordFolder;
-    const fallback = ".obsidian/plugins/pdf-pager-hz/records";
+    const fallback = "99_assets/plugin-data/pdf-pager";
     if (normalize(" 99_assets/plugin-data/pdf-pager/ ", fallback) !== "99_assets/plugin-data/pdf-pager") throw Error("Relative path changed");
     if (normalize("", fallback) !== fallback) throw Error("Default folder changed");
     const invalid = ["/Users/name/vault/data", "C:/vault/data", "C:\\vault\\data", "\\\\server\\share", "file:///data", "https://example.com", "~/data", "../data", "data/../elsewhere", "data\\..\\elsewhere"];
@@ -563,7 +563,7 @@ try {
   });
   assert.deepEqual(untranslatedAttributes, [], "tooltips, placeholders and accessibility labels use English");
   assert.deepEqual(errors, []);
-  await english.screenshot({ path: "/tmp/pager-hz-english-log.png" });
+  await english.screenshot({ path: path.join(directory, "pager-hz-english-log.png") });
   const moved = await english.evaluate(() => window.harness.exerciseFolderMoves(window.englishPlugin));
   assert.equal(moved.root, "Library/reader-data");
   assert.equal(moved.saved, "Library/reader-data", "a moved data folder is persisted for the next open");
@@ -571,6 +571,51 @@ try {
   assert.equal(moved.state.progress.position, 0.6);
   assert.equal(moved.state.bookmarks[0].page, 10);
   await english.close();
+  const split = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await split.goto(origin);
+  const splitState = await split.evaluate(async () => {
+    const plugin = await window.harness.initializePlugin();
+    if (plugin.getPdfPagerSettings().recordFolder !== "99_assets/plugin-data/pdf-pager" || window.harness.files.size) {
+      throw Error("Unexpected default folder or empty startup writes");
+    }
+    const legacy = { version: 5, recordFolder: "Sample/Records", mobileLogBottomPadding: 96,
+      pdfTapPaging: true, noteLinks: { "Samples/Test.pdf": "Journal/Test.md" } };
+    const a = new plugin.constructor(plugin.app, plugin.manifest);
+    window.harness.storage.delete("pdf-pager-hz:reader-device-v1");
+    a.savedData = structuredClone(legacy);
+    await a.onload();
+    const seeded = a.getPdfPagerSettings();
+    await a.updateMobileLogBottomPadding(0);
+    await a.updatePdfTapPaging(false);
+    await a.linkReadingNote("Samples/Test.pdf", { path: "Journal/Changed.md" });
+    const unchanged = JSON.stringify(legacy) === JSON.stringify(a.savedData);
+    await a.updateIdleMinutes(15);
+    const clean = structuredClone(a.savedData);
+    const after = a.getPdfPagerSettings();
+    const b = new plugin.constructor(plugin.app, plugin.manifest);
+    b.savedData = structuredClone(legacy);
+    await b.onload();
+    const oldReplay = await b.links.lookup("Samples/Test.pdf");
+    const restarted = b.getPdfPagerSettings();
+    b.savedData.noteLinks["Other.pdf"] = "Other.md";
+    let blocked = false;
+    try { await b.updateIdleMinutes(10); } catch { blocked = true; }
+    return { seeded, unchanged, clean, after, restarted, oldReplay, blocked, kept: b.savedData.noteLinks?.["Other.pdf"] };
+  });
+  assert.equal(splitState.clean.recordFolder, "Sample/Records");
+  assert.equal(splitState.seeded.mobileLogBottomPadding, 96);
+  assert.equal(splitState.seeded.pdfTapPaging, true);
+  assert.equal(splitState.unchanged, true);
+  assert.deepEqual(Object.keys(splitState.clean).sort(), ["dayEndMinutes", "idleMinutes", "readingTypes", "recordFolder", "sessionMergeMinutes", "version"]);
+  assert.equal(splitState.clean.idleMinutes, 15);
+  assert.equal(splitState.after.mobileLogBottomPadding, 0);
+  assert.equal(splitState.restarted.pdfTapPaging, false);
+  assert.equal(splitState.oldReplay, "Journal/Changed.md");
+  assert.equal(splitState.blocked, true);
+  assert.equal(splitState.kept, "Other.md");
+  await split.close();
+  console.log("Device-only preferences, legacy import, shared settings and old-client conflict checks passed.");
+
   const diagnostic = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   diagnostic.on("pageerror", (error) => errors.push(error.message));
   await diagnostic.goto(`${origin}/?language=en`);

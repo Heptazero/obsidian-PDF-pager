@@ -3,3 +3,7 @@ main.js
 .DS_Store
 /styles.css
 /build/
+/data.json
+/local.json
+/records/
+/pager-note-links/

@@ -88,7 +88,7 @@ test("two devices keep independent files, merge bookmarks, and follow a PDF rena
   assert.equal((await first.load("资料/论文-新版.pdf")).bookmarks.length, 0);
 });
 
-test("legacy vault records are loaded and copied into the plugin config folder", async () => {
+test("explicit plugin folders still accept legacy vault records", async () => {
   const adapter = new MemoryAdapter();
   const storage = new Map<string, unknown>();
   const path = "资料/旧论文.pdf";
@@ -105,7 +105,7 @@ test("legacy vault records are loaded and copied into the plugin config folder",
   storage.set("pdf-pager-hz:device:test-vault", device);
   const app = memoryApp(adapter, storage);
 
-  const store = new StateStore(app);
+  const store = new StateStore(app, ".obsidian/plugins/pdf-pager-hz/records");
   assert.equal((await store.load(path)).progress?.page, 6);
   assert.equal(adapter.files.has(`.obsidian/plugins/pdf-pager-hz/records/${recordFileName(path, device)}`), true);
 });
@@ -172,7 +172,7 @@ test("custom record folder receives a merged copy without deleting the default r
   storage.set("pdf-pager-hz:device:test-vault", "device-aaaaaaaa");
   const store = new StateStore(app);
   await store.recordProgress("资料/同步书.pdf", 12, 0.4);
-  const defaultFile = `.obsidian/plugins/pdf-pager-hz/records/${recordFileName("资料/同步书.pdf", "device-aaaaaaaa")}`;
+  const defaultFile = `99_assets/plugin-data/pdf-pager/${recordFileName("资料/同步书.pdf", "device-aaaaaaaa")}`;
   assert.equal(adapter.files.has(defaultFile), true);
 
   const copied = await store.setRoot("99_assets/sync/pdf-pager");
@@ -197,7 +197,7 @@ test("a failed folder migration keeps subsequent writes in the previous record f
   adapter.failWritePrefix = undefined;
   await store.recordProgress(path, 7);
 
-  const defaultFile = `.obsidian/plugins/pdf-pager-hz/records/${recordFileName(path, "device-aaaaaaaa")}`;
+  const defaultFile = `99_assets/plugin-data/pdf-pager/${recordFileName(path, "device-aaaaaaaa")}`;
   const record = JSON.parse(adapter.files.get(defaultFile) ?? "null") as { progress?: { page?: number } };
   assert.equal(record.progress?.page, 7);
 });
@@ -430,5 +430,29 @@ test("switching folders stops on unreadable source records and retries after rec
   assert.equal(JSON.parse(await read(source)).progress.page, 20);
   assert.equal(await store.setRoot("new"), 1);
   assert.equal(await store.setRoot("new"), 0);
+  assert.equal(adapter.files.size, 2);
+});
+
+test("an unset folder reads old plugin records and writes only real data to the vault default", async () => {
+  const adapter = new MemoryAdapter();
+  const device = "device-aaaaaaaa";
+  const app = memoryApp(adapter, new Map([["pdf-pager-hz:device:test-vault", device]]));
+  const path = "Books/Example.pdf";
+  const store = new StateStore(app);
+  await store.migrateReadableFileNames();
+  await store.load(path);
+  await new StateStore(app).setRoot("Unused");
+  assert.equal(adapter.files.size + adapter.folders.size, 0);
+  const old = new StateStore(app, ".obsidian/plugins/pdf-pager-hz/records");
+  await old.recordProgress(path, 8);
+  await old.addBookmark(path, 6);
+  const [original, raw] = [...adapter.files][0];
+  assert.equal((await store.load(path)).progress?.page, 8);
+  await Promise.all([store.recordProgress(path, 9), store.addBookmark(path, 10)]);
+  const saved = await new StateStore(app, "  ").load(path);
+  assert.equal(saved.progress?.page, 9);
+  assert.deepEqual(saved.bookmarks.map(b => b.page).sort((a, b) => a - b), [6, 10]);
+  assert.equal(adapter.files.get(original), raw);
+  assert.ok(adapter.files.has("99_assets/plugin-data/pdf-pager/" + recordFileName(path, device)));
   assert.equal(adapter.files.size, 2);
 });

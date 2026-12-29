@@ -75,7 +75,7 @@ export class Plugin extends Component {
   settingsTabs: PluginSettingTab[] = [];
   ribbons: string[] = [];
   constructor(public app: unknown, public manifest: unknown) { super(); }
-  async loadData(): Promise<unknown> { return {}; }
+  async loadData(): Promise<unknown> { return structuredClone(this.savedData ?? {}); }
   savedData: unknown;
   async saveData(value: unknown): Promise<void> { this.savedData = structuredClone(value); }
   addCommand(command: { id: string; name: string }): void { this.commands.push(command); }

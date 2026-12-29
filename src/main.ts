@@ -1,3 +1,5 @@
+import { DeviceStore } from "./device-preferences";
+import { NoteLinks } from "./note-links";
 import { ReaderDiagnostics } from "./reader-diagnostics";
 import { configureLanguage, t } from "./i18n.ts";
 import { FileView, Notice, Platform, Plugin, TFile, TFolder, getLanguage, type App } from "obsidian";
@@ -13,9 +15,9 @@ import {
 import {
   READING_LOG_VIEW, ReadingLogView, type SettlementResult,
 } from "./reading-log-view";
-import { StateStore } from "./state-store";
+import { DEFAULT_RECORD_FOLDER, pluginRecordFolder, StateStore } from "./state-store";
 import {
-  PdfPagerSettingTab, normalizeRecordFolder, openPagerSettings, type PdfPagerSettings, type PdfPagerSettingsController,
+  PdfPagerSettingTab, normalizeRecordFolder, openPagerSettings, type PdfPagerSettings, type PdfPagerSettingsController, type SharedSettings,
 } from "./settings";
 import { centeredScrollLeft, relativeZoom, scaleForNewFloor } from "./zoom";
 import { clampPosition, scrollTopForPosition, sliceCount, sliceIndexAtOffset, sliceOffset, slicePosition } from "./slices";
@@ -739,7 +741,11 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   openSettings(): void { openPagerSettings(this.app, this.manifest.id); }
   private sessions = new Map<FileView, PagerSession>();
   private focusDocuments = new Set<Document>();
-  private data!: PdfPagerSettings;
+  private data!: SharedSettings;
+  private device!: DeviceStore;
+  private links!: NoteLinks;
+  private loadedSettings: unknown;
+  private pendingSettings = Promise.resolve();
   private pendingRename: Promise<void> = Promise.resolve();
 
   get readingIdleMs(): number { return this.data.idleMinutes * 60_000; }
@@ -757,29 +763,28 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
 
   private async startReader(): Promise<void> {
     const loaded: unknown = await this.loadData();
-    const saved = loaded && typeof loaded === "object" ? loaded as Partial<PdfPagerSettings> : {};
-    const defaultFolder = `${this.app.vault.configDir}/plugins/${this.manifest.id}/records`;
-    let recordFolder = defaultFolder;
-    try { recordFolder = normalizeRecordFolder(saved.recordFolder ?? "", defaultFolder); }
-    catch { recordFolder = defaultFolder; }
+    this.loadedSettings = loaded;
+    const saved = loaded && typeof loaded === "object"
+      ? loaded as Partial<PdfPagerSettings> & { noteLinks?: unknown } : {};
+    const implicitFolder = saved.recordFolder == null
+      || (typeof saved.recordFolder === "string" && !saved.recordFolder.trim());
+    let recordFolder = DEFAULT_RECORD_FOLDER;
+    try { recordFolder = normalizeRecordFolder(saved.recordFolder ?? "", DEFAULT_RECORD_FOLDER); }
+    catch { recordFolder = DEFAULT_RECORD_FOLDER; }
     const idleMinutes = [5, 10, 15, 30].includes(saved.idleMinutes ?? 0) ? saved.idleMinutes! : 5;
     const sessionMergeMinutes = [0, 5, 10, 15, 30, 60].includes(saved.sessionMergeMinutes ?? -1)
       ? saved.sessionMergeMinutes! : 10;
     const dayEndMinutes = Number.isFinite(saved.dayEndMinutes)
       ? Math.max(0, Math.min(1439, Math.round(saved.dayEndMinutes!))) : 0;
-    const mobileLogBottomPadding = Number.isFinite(saved.mobileLogBottomPadding)
-      ? Math.max(0, Math.min(160, Math.round(saved.mobileLogBottomPadding! / 8) * 8)) : 72;
-    this.data = {
-      version: 5,
-      noteLinks: saved.noteLinks && typeof saved.noteLinks === "object" ? { ...saved.noteLinks } : {},
-      readingTypes: normalizeReadingTypes(saved.readingTypes ?? []),
-      recordFolder,
-      idleMinutes,
-      sessionMergeMinutes,
-      dayEndMinutes,
-      mobileLogBottomPadding,
-      pdfTapPaging: saved.pdfTapPaging === true,
-    };
+    this.device = new DeviceStore(this.app, saved);
+    try { this.device.initialize(); }
+    catch (error) { this.reportReaderIssue(t("本机阅读设置"), error); }
+    this.links = new NoteLinks(this.app.vault.adapter, recordFolder, saved.noteLinks,
+      implicitFolder ? pluginRecordFolder(this.app) : undefined);
+    try { await this.links.initialize(); }
+    catch (error) { this.reportReaderIssue(t("书籍笔记关联"), error); }
+    this.data = { version: 6, readingTypes: normalizeReadingTypes(saved.readingTypes ?? []),
+      recordFolder, idleMinutes, sessionMergeMinutes, dayEndMinutes };
     this.store = new StateStore(this.app, recordFolder);
     try { await this.store.migrateReadableFileNames(); }
     catch (error) { this.reportReaderIssue(t("阅读记录迁移"), error); }
@@ -836,9 +841,16 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
       const folder = file instanceof TFolder;
       const newPath = file.path;
       const root = folder ? this.store.followFolderRename(oldPath, newPath) : null;
-      if (root) this.data.recordFolder = root;
+      if (!folder && (!(file instanceof TFile) || !/\.(pdf|epub|md)$/i.test(newPath) && !/\.(pdf|epub|md)$/i.test(oldPath))) return;
+      if (root) {
+        this.data.recordFolder = root;
+        this.links.followRoot(root);
+      }
       this.pendingRename = this.pendingRename.then(async () => {
-        await this.updateNoteLinksForRename(oldPath, newPath, folder, root !== null);
+        try {
+          await this.links.rename(oldPath, newPath, folder);
+          if (root) await this.saveShared();
+        } catch (error) { this.reportReaderIssue(t("书籍笔记关联"), error); }
         if (!(folder || (file instanceof TFile && ["pdf", "epub"].includes(file.extension.toLowerCase())))) return;
         await this.flushReading();
         await Promise.all(this.epubViews().map((view) => view.flushProgress()));
@@ -969,13 +981,41 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     }
   }
 
-  getPdfPagerSettings(): PdfPagerSettings { return this.data; }
+  getPdfPagerSettings(): PdfPagerSettings { return { ...this.data, ...this.device.values }; }
+
+  // Do not erase legacy fields until both replacement stores are durable.
+  // A different client may also have written data.json while this one was open.
+  private async saveShared(): Promise<void> {
+    await this.links.initialize();
+    await this.commitShared();
+  }
+
+  private commitShared(folder?: string): Promise<void> {
+    const task = this.pendingSettings.then(async () => {
+      this.device.initialize();
+      const disk: unknown = await this.loadData();
+      if (JSON.stringify(disk) !== JSON.stringify(this.loadedSettings)
+        || (disk != null && (typeof disk !== "object" || Array.isArray(disk)
+          || ("version" in disk && (typeof disk.version !== "number" || disk.version > 6))))) {
+        throw new Error(t("设置已变更，请重新加载插件"));
+      }
+      const shared: SharedSettings = { ...this.data, readingTypes: [...this.data.readingTypes],
+        recordFolder: folder ?? this.data.recordFolder };
+      await this.saveData(shared);
+      const verified: unknown = await this.loadData();
+      if (JSON.stringify(verified) !== JSON.stringify(shared)) throw new Error(t("设置已变更，请重新加载插件"));
+      this.loadedSettings = shared;
+      if (folder) this.data.recordFolder = folder;
+    });
+    this.pendingSettings = task.catch(() => undefined);
+    return task;
+  }
 
   getReadingLogPreferences(): { sessionMergeMinutes: number; dayEndMinutes: number; mobileLogBottomPadding: number } {
     return {
       sessionMergeMinutes: this.data.sessionMergeMinutes,
       dayEndMinutes: this.data.dayEndMinutes,
-      mobileLogBottomPadding: this.data.mobileLogBottomPadding,
+      mobileLogBottomPadding: this.device.values.mobileLogBottomPadding,
     };
   }
 
@@ -988,7 +1028,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     const existing = this.data.readingTypes.find((item) => item.toLocaleLowerCase() === type.toLocaleLowerCase());
     if (existing) return existing;
     this.data.readingTypes.push(type);
-    await this.saveData(this.data);
+    await this.saveShared();
     this.refreshReadingLog(true);
     return type;
   }
@@ -1024,7 +1064,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
         if (readingType(properties.type).toLocaleLowerCase() === previousKey) properties.type = next;
       });
     }
-    await this.saveData(this.data);
+    await this.saveShared();
     this.refreshReadingLog(true);
     return next;
   }
@@ -1038,18 +1078,16 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
         if (readingType(properties.type).toLocaleLowerCase() === key) delete properties.type;
       });
     }
-    await this.saveData(this.data);
+    await this.saveShared();
     this.refreshReadingLog(true);
   }
 
   async updateRecordFolder(path: string): Promise<void> {
-    const fallback = `${this.app.vault.configDir}/plugins/${this.manifest.id}/records`;
-    const normalized = normalizeRecordFolder(path, fallback);
+    const normalized = normalizeRecordFolder(path, DEFAULT_RECORD_FOLDER);
     if (normalized === this.data.recordFolder) return;
     await this.flushReading();
-    const copied = await this.store.setRoot(normalized);
-    this.data.recordFolder = normalized;
-    await this.saveData(this.data);
+    const copied = await this.store.setRoot(normalized, () =>
+      this.links.copyTo(normalized, () => this.commitShared(normalized)));
     this.refreshReadingLog();
     new Notice(t("PDF 阅读记录目录已改为 {0}，已复制 {1} 份设备记录", normalized, copied));
   }
@@ -1057,13 +1095,13 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   async updateIdleMinutes(minutes: number): Promise<void> {
     if (![5, 10, 15, 30].includes(minutes)) throw new Error(t("无操作暂停时间无效"));
     this.data.idleMinutes = minutes;
-    await this.saveData(this.data);
+    await this.saveShared();
   }
 
   async updateSessionMergeMinutes(minutes: number): Promise<void> {
     if (![0, 5, 10, 15, 30, 60].includes(minutes)) throw new Error(t("阅读记录合并间隔无效"));
     this.data.sessionMergeMinutes = minutes;
-    await this.saveData(this.data);
+    await this.saveShared();
     this.refreshReadingLog();
   }
 
@@ -1072,31 +1110,25 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     if (minutes === this.data.dayEndMinutes) return;
     await this.flushReading();
     this.data.dayEndMinutes = minutes;
-    await this.saveData(this.data);
+    await this.saveShared();
     this.syncReadingFocus();
     this.refreshReadingLog();
   }
 
   async updatePdfTapPaging(enabled: boolean): Promise<void> {
-    const previous = this.data.pdfTapPaging;
-    this.data.pdfTapPaging = enabled;
-    try {
-      await this.saveData(this.data);
-    } catch (error) {
-      if (this.data.pdfTapPaging === enabled) this.data.pdfTapPaging = previous;
-      throw error;
-    }
+    this.device.update({ pdfTapPaging: enabled });
   }
 
   async updateMobileLogBottomPadding(pixels: number): Promise<void> {
     if (!Number.isFinite(pixels)) throw new Error(t("日志底部留白无效"));
-    this.data.mobileLogBottomPadding = Math.max(0, Math.min(160, Math.round(pixels / 8) * 8));
-    await this.saveData(this.data);
+    this.device.update({ mobileLogBottomPadding: pixels });
     this.refreshReadingLog();
   }
 
   async openReadingLog(): Promise<void> {
     await this.flushReading();
+    try { await this.links.initialize(); }
+    catch (error) { this.reportReaderIssue(t("书籍笔记关联"), error); }
     const existing = this.app.workspace.getLeavesOfType(READING_LOG_VIEW)[0];
     const leaf = existing ?? this.app.workspace.getLeaf("tab");
     if (!existing) await leaf.setViewState({ type: READING_LOG_VIEW, active: true });
@@ -1111,7 +1143,12 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   }
 
   async resolveReadingNote(pdfPath: string): Promise<TFile | null> {
-    const linkedPath = this.data.noteLinks[pdfPath];
+    let linkedPath: string | undefined;
+    try { linkedPath = await this.links.lookup(pdfPath); }
+    catch (error) {
+      this.reportReaderIssue(t("书籍笔记关联"), error);
+      return null;
+    }
     const linked = linkedPath ? this.app.vault.getAbstractFileByPath(linkedPath) : null;
     if (linked instanceof TFile && linked.extension.toLowerCase() === "md") return linked;
 
@@ -1131,12 +1168,12 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   }
 
   async linkReadingNote(pdfPath: string, note: TFile): Promise<void> {
-    this.data.noteLinks[pdfPath] = note.path;
-    await this.saveData(this.data);
+    await this.links.link(pdfPath, note.path);
   }
 
   async settleReadingDay(day: string, pdfPaths?: string[]): Promise<SettlementResult> {
     await this.flushReading();
+    await this.links.initialize();
     const allowed = pdfPaths ? new Set(pdfPaths.map((path) => path.normalize("NFC"))) : null;
     const summaries = aggregateReadingSessions(
       await this.store.readingSessions(), this.data.sessionMergeMinutes,
@@ -1188,27 +1225,6 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
       return;
     }
     await this.openReadingNote(note, localDayKey(Date.now(), this.data.dayEndMinutes), pdfPath);
-  }
-
-  private async updateNoteLinksForRename(
-    oldPath: string, newPath: string, folder: boolean, settingsChanged = false,
-  ): Promise<void> {
-    let changed = settingsChanged;
-    const next: Record<string, string> = {};
-    for (const [pdfPath, notePath] of Object.entries(this.data.noteLinks)) {
-      const renamedPdf = pdfPath === oldPath || (folder && pdfPath.startsWith(oldPath + "/"))
-        ? newPath + pdfPath.slice(oldPath.length)
-        : pdfPath;
-      const renamedNote = notePath === oldPath || (folder && notePath.startsWith(oldPath + "/"))
-        ? newPath + notePath.slice(oldPath.length)
-        : notePath;
-      if (renamedPdf !== pdfPath || renamedNote !== notePath) changed = true;
-      next[renamedPdf] = renamedNote;
-    }
-    if (changed) {
-      this.data.noteLinks = next;
-      await this.saveData(this.data);
-    }
   }
 
   onunload(): void {

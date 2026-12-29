@@ -38,6 +38,11 @@ const app = {
       list: async (path: string) => ({ files: [...files.keys()].filter((file) => file.startsWith(path + "/")) }),
       read: async (path: string) => { if (!files.has(path)) throw Error("missing"); return files.get(path); },
       write: async (path: string, value: string) => { files.set(path, value); },
+      rename: async (from: string, to: string) => {
+        if (!files.has(from) || files.has(to)) throw new Error("Unexpected rename");
+        files.set(to, files.get(from)!);
+        files.delete(from);
+      },
       mkdir: async (path: string) => { folders.add(path); },
       readBinary: async (path: string) => fontFiles.get(path),
     },

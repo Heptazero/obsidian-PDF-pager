@@ -22,7 +22,7 @@ Yes. On a phone in landscape orientation, Pager HZ can divide a tall portrait PD
 
 ### Can Obsidian remember and sync my PDF reading position across devices?
 
-Pager HZ saves the page, in-page position, bookmarks, and reading sessions as JSON files in a configurable vault folder. If a vault sync tool includes that folder, the plugin merges records from each device and resumes from the newest known position. Explicit `#page=` PDF links still take priority.
+Pager HZ saves the page, in-page position, bookmarks, and reading sessions as JSON files in a configurable vault folder. The default is `99_assets/plugin-data/pdf-pager/`. Existing folder settings are preserved. Include `pager-note-links/` when syncing manual book links. PDF tap-to-turn and mobile log padding are local to each device. If a vault sync tool includes that folder, the plugin merges records from each device and resumes from the newest known position. Explicit `#page=` PDF links still take priority.
 
 ### Can Obsidian track PDF reading time and daily reading logs?
 
@@ -87,9 +87,9 @@ Pager HZ 直接增强 Obsidian 原生 PDF 标签页，每次居中显示一张 P
 
 普通打开 PDF 时，插件恢复最近一次阅读页和页内位置；显式 PDF 页码链接优先。进度只在聚焦的 PDF 标签页实际翻页后保存，避免关闭后台标签页时用旧位置覆盖记录。
 
-进度、书签和原始阅读时段按 PDF、按设备分别存成 JSON，读取时合并。默认目录是 `.obsidian/plugins/pdf-pager-hz/records/`；可在 Pager HZ 设置中改成任意 Vault 内文件夹，例如 `99_assets/plugin-data/reading-records`。两台设备设置相同目录，并让同步软件包含该目录后，插件会从已同步记录中选择更新的位置。
+进度、书签和原始阅读时段按 PDF、按设备分别存成 JSON，读取时合并。默认目录是 `99_assets/plugin-data/pdf-pager/`。已配置的目录保持不变。可在 Pager HZ 设置中改成任意 Vault 内文件夹，例如 `99_assets/plugin-data/reading-records`。两台设备设置相同目录，并让同步软件包含该目录后，插件会从已同步记录中选择更新的位置。
 
-记录文件使用“PDF 名称 + 路径标识 + 设备标识”命名，例如 `盲视__141e6635ab363461__设备-xxxxxxxxxxxxxxxx.json`。路径和设备标识用于区分同名 PDF 及不同设备。升级后会自动迁移旧的纯哈希文件名，不改变记录内容；修改目录时会复制已发现的旧记录，不删除原文件。从 `0.1.7` 起，插件仍兼容旧版 `99_assets/plugin-data/pdf-pager/` 中的记录。
+记录文件使用“PDF 名称 + 路径标识 + 设备标识”命名，例如 `盲视__141e6635ab363461__设备-xxxxxxxxxxxxxxxx.json`。路径和设备标识用于区分同名 PDF 及不同设备。升级后会自动迁移旧的纯哈希文件名，不改变记录内容；修改目录时会复制已发现的旧记录，不删除原文件。仍可读取旧插件目录 `records/` 中的记录。手动关联保存在记录目录的 `pager-note-links/` 下，请一并同步。PDF 轻点翻页和移动端日志底部留白单独保存在各设备上。
 
 ### Obsidian 能自动统计 PDF 阅读时长并写入书籍日志吗？
 
