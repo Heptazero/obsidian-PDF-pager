@@ -44,9 +44,9 @@ export class PagerUi {
   private railPrev: HTMLButtonElement;
   private railStatus: HTMLButtonElement;
   private railNext: HTMLButtonElement;
-  private headerAction: HTMLElement;
-  private noteAction: HTMLElement;
-  private focusAction: HTMLElement;
+  private headerAction?: HTMLElement;
+  private noteAction?: HTMLElement;
+  private focusAction?: HTMLElement;
   private focusExit: HTMLButtonElement;
   private bookmarkList?: BookmarkList;
   private state: ReadingState = { bookmarks: [] };
@@ -60,7 +60,7 @@ export class PagerUi {
   private widthSlider: HTMLInputElement | null = null;
   private widthLabel: HTMLSpanElement | null = null;
 
-  constructor(private app: App, private view: FileView, private actions: PagerActions) {
+  constructor(private app: App, private view: FileView, private actions: PagerActions, onHeaderError?: (error: unknown) => void) {
     view.containerEl.addClass("pdf-pager-host");
     this.lifetime.load();
     const viewport = this.viewport = view.containerEl.createDiv("pager-reader-viewport");
@@ -110,23 +110,30 @@ export class PagerUi {
     this.next = button(readout, "chevron-right", t("下一页"), () => actions.next());
     this.details = this.panel.createDiv("pdf-pager-details");
     this.details.hidden = true;
-    this.headerAction = view.addAction("book-open", t("显示或隐藏 PDF 翻页控制"), () => this.toggleBar());
-    this.noteAction = view.addAction("file-text", t("打开关联书籍日志"), () => this.actions.openReadingNote());
-    this.focusAction = view.addAction("maximize-2", t("进入 PDF 专注模式"), () => this.actions.toggleFocusMode());
+    // The floating controls also work when a restored mobile view has no header.
+    if (typeof view.addAction === "function") {
+      try {
+        this.headerAction = view.addAction("book-open", t("显示或隐藏 PDF 翻页控制"), () => this.toggleBar());
+        this.noteAction = view.addAction("file-text", t("打开关联书籍日志"), () => this.actions.openReadingNote());
+        this.focusAction = view.addAction("maximize-2", t("进入 PDF 专注模式"), () => this.actions.toggleFocusMode());
+      } catch (error) { onHeaderError?.(error); }
+    }
     this.focusExit = button(view.containerEl, "minimize-2", t("退出 PDF 专注模式"), () => this.actions.toggleFocusMode());
     this.focusExit.addClass("pdf-pager-focus-exit");
     this.render();
   }
 
   setFocusMode(enabled: boolean, active: boolean): void {
-    const label = enabled ? t("退出 PDF 专注模式") : t("进入 PDF 专注模式");
-    setIcon(this.focusAction, enabled ? "minimize-2" : "maximize-2");
-    this.focusAction.setAttribute("aria-label", label);
-    this.focusAction.setAttribute("aria-pressed", String(enabled));
-    this.focusAction.setAttribute("title", label);
-    this.focusAction.setAttribute("data-tooltip-position", "bottom");
+    if (this.focusAction) {
+      const label = enabled ? t("退出 PDF 专注模式") : t("进入 PDF 专注模式");
+      setIcon(this.focusAction, enabled ? "minimize-2" : "maximize-2");
+      this.focusAction.setAttribute("aria-label", label);
+      this.focusAction.setAttribute("aria-pressed", String(enabled));
+      this.focusAction.setAttribute("title", label);
+      this.focusAction.setAttribute("data-tooltip-position", "bottom");
+      this.focusAction.toggleClass("is-active", enabled);
+    }
     setFocusButton(this.panelFocus, enabled);
-    this.focusAction.toggleClass("is-active", enabled);
     this.view.containerEl.toggleClass("pdf-pager-focus-active", active);
   }
 
@@ -236,9 +243,9 @@ export class PagerUi {
   destroy(): void {
     this.bookmarkList?.close();
     this.lifetime.unload();
-    this.headerAction.remove();
-    this.noteAction.remove();
-    this.focusAction.remove();
+    this.headerAction?.remove();
+    this.noteAction?.remove();
+    this.focusAction?.remove();
     this.focusExit.remove();
     this.viewport.remove();
     this.view.containerEl.removeClass("pdf-pager-host");

@@ -152,7 +152,7 @@ class PagerSession implements PagerActions {
 
   constructor(private plugin: PdfPagerPlugin, readonly view: FileView) {
     this.settings = loadDisplaySettings(plugin.app);
-    this.ui = new PagerUi(plugin.app, view, this);
+    this.ui = new PagerUi(plugin.app, view, this, (error) => plugin.reportReaderIssue(t("添加 PDF 标题栏按钮"), error));
     this.ui.setFactor(this.settings.factor);
     view.containerEl.addEventListener("keydown", this.onKeyDown, true);
     view.containerEl.addEventListener("pointerdown", this.onPointerDown, true);
@@ -808,7 +808,24 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
         } });
     }
     this.addRibbonIcon("bar-chart-3", t("阅读日志"), () => void this.openReadingLog());
-    this.app.workspace.onLayoutReady(() => this.scan());
+    // Obsidian may invoke this after onload has returned, while restoring tabs.
+    let unloaded = false;
+    this.register(() => { unloaded = true; });
+    this.app.workspace.onLayoutReady(() => {
+      if (unloaded) return;
+      try { this.scan(); }
+      catch (error) {
+        this.reportReaderIssue(t("恢复阅读标签页"), error);
+        window.requestAnimationFrame(() => {
+          if (unloaded) return;
+          try { this.scan(); }
+          catch (retryError) {
+            this.reportReaderIssue(t("恢复阅读标签页"), retryError);
+            new Notice(t("未能恢复阅读控件，请查看阅读器诊断"));
+          }
+        });
+      }
+    });
     this.registerEvent(this.app.workspace.on("layout-change", () => this.scan()));
     this.registerEvent(this.app.workspace.on("file-open", () => window.setTimeout(() => this.scan(), 0)));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.scan()));
@@ -897,6 +914,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
     catch { /* Keep PDF sessions available; the repair command reports registration failures. */ }
     // A deferred leaf can report "pdf" before its FileView exists.
     const views = new Set(this.app.workspace.getLeavesOfType("pdf")
+      .filter((leaf) => !leaf.isDeferred)
       .map((leaf) => leaf.view)
       .filter((view): view is FileView => view instanceof FileView));
     for (const view of views) {

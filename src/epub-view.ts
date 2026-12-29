@@ -94,6 +94,21 @@ export class EpubReaderView extends FileView {
     this.preferences = normalizeEpubPreferences(this.app.loadLocalStorage(PREFERENCES_KEY));
   }
 
+  /** Optional bridge for annotation tools. The reader owns navigation and the
+   * chapter lifetime, never the user's highlights or their storage. */
+  getAnnotationReader() {
+    return {
+      rendition: this.rendition,
+      ready: this.ready,
+      jump: (cfi: string) => this.jump(cfi),
+      chapter: (index: number) => {
+        const href = this.book?.section(index)?.href ?? "";
+        const label = this.toc.find(({item}) => item.href.split("#")[0] === href)?.item.label.trim();
+        return { href, label };
+      },
+    };
+  }
+
   getViewType(): string { return EPUB_VIEW; }
   getDisplayText(): string { return this.file?.basename ?? t("EPUB 阅读器"); }
   getIcon(): string { return "book-open"; }
@@ -405,6 +420,9 @@ export class EpubReaderView extends FileView {
         const bounds = this.contentEl.getBoundingClientRect();
         const x = viewportX(touch.clientX);
         if (x < bounds.left || x >= bounds.right || !bounds.width) return;
+        if (findFrame && !document.dispatchEvent(new CustomEvent("pager-hz-annotation-tap", {
+          cancelable: true, detail: { x: touch.clientX, y: touch.clientY },
+        }))) return;
         const zone = readerTapZone(x, bounds);
         if (zone === 0) this.togglePanel();
         else this.turn(zone);

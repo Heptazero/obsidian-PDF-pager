@@ -512,6 +512,25 @@ try {
   await english.getByRole("button", { name: "Table of contents", exact: true }).tap();
   assert.equal(await english.getByLabel("Search chapters").count(), 1);
   assert.ok(await english.locator(".epub-pager-toc-row", { hasText: "第一章" }).count(), "book chapter titles remain in the book's language");
+  // Short CJK labels must get the unused space next to the percentage.
+  const tocLayout = await english.locator(".epub-pager-toc-row").nth(1).evaluate((row) => {
+    const chapter = row.querySelector(".epub-pager-toc-chapter");
+    const label = chapter.lastElementChild;
+    const percent = row.querySelector(".epub-pager-toc-percent");
+    const lines = (title) => {
+      label.textContent = title;
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    };
+    const short = lines("介绍");
+    const gap = percent.getBoundingClientRect().left - chapter.getBoundingClientRect().right;
+    const long = lines("这是一段会自然换行的中文章节标题".repeat(4));
+    return { short, gap, long, fits: row.scrollWidth <= row.clientWidth };
+  });
+  assert.equal(tocLayout.short, 1);
+  assert.ok(tocLayout.gap >= 10 && tocLayout.gap <= 14, "the chapter column fills available width");
+  assert.ok(tocLayout.long > 1 && tocLayout.fits, "long titles wrap before the percentage");
   await english.evaluate(() => document.querySelector(".epub-pager-toc-list").parentElement.remove());
   await english.evaluate(() => window.harness.mountPdf(true));
   await english.locator(".pager-reader-status").tap();
@@ -558,17 +577,26 @@ try {
   await diagnostic.evaluate(() => window.harness.exerciseDiagnosticStartup());
   await diagnostic.getByRole("button", { name: "View diagnostics", exact: true }).tap();
   assert.match(await diagnostic.locator(".pager-reader-diagnostics").innerText(), /test-diagnostic · Reading record migration[\s\S]+Fixture records are temporarily unavailable/);
+  assert.match(await diagnostic.locator(".pager-reader-diagnostics").innerText(), /Current session · Pager HZ test\s+No errors recorded\s+Previous sessions/);
   await diagnostic.close();
-  const mobilePdf = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  mobilePdf.on("pageerror", (error) => errors.push(error.message));
-  await mobilePdf.goto(origin);
-  const pdfState = await mobilePdf.evaluate(() => window.harness.mountPdfWithDeferredSibling());
-  assert.deepEqual(pdfState, { tapPaging: false, unopenedControls: 0 });
-  const railOnPdf = mobilePdf.locator(".pager-reader-rail");
-  await railOnPdf.getByText("1/3", { exact: true }).waitFor();
-  await railOnPdf.getByRole("button", { name: "下一页", exact: true }).tap();
-  await railOnPdf.getByText("2/3", { exact: true }).waitFor();
-  await mobilePdf.close();
+  for (const mode of ["normal", "missing", "throwing", "retry"]) {
+    const mobilePdf = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    mobilePdf.on("pageerror", (error) => errors.push(error.message));
+    await mobilePdf.goto(origin);
+    const pdfState = await mobilePdf.evaluate((mode) => window.harness.mountPdfWithDeferredSibling(mode), mode);
+    assert.deepEqual(pdfState, { tapPaging: false, unopenedControls: 0 });
+    const railOnPdf = mobilePdf.locator(".pager-reader-rail");
+    await railOnPdf.getByText("1/3", { exact: true }).waitFor({ timeout: 4000 });
+    await railOnPdf.getByRole("button", { name: "下一页", exact: true }).tap();
+    await railOnPdf.getByText("2/3", { exact: true }).waitFor({ timeout: 4000 });
+    const issues = await mobilePdf.evaluate(() => window.harness.storage.get("pdf-pager-hz:diagnostics") ?? []);
+    assert.deepEqual(issues.map((issue) => issue.operation),
+      mode === "throwing" ? ["添加 PDF 标题栏按钮"] : mode === "retry" ? ["恢复阅读标签页"] : []);
+    assert.deepEqual(await mobilePdf.evaluate(() => window.notices), []);
+    await mobilePdf.evaluate(() => window.unmountPdf());
+    assert.equal(await railOnPdf.count(), 0);
+    await mobilePdf.close();
+  }
   const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   desktop.on("pageerror", (error) => errors.push(error.message));
   await desktop.goto(`${origin}/?language=en`);

@@ -19,6 +19,7 @@ function isIssue(value: unknown): value is ReaderIssue {
 
 export class ReaderDiagnostics {
   private issues: ReaderIssue[] = [];
+  private currentCount = 0;
 
   constructor(private app: App, private version: string) {
     try {
@@ -36,6 +37,7 @@ export class ReaderDiagnostics {
     const detail = [message, stack].filter(Boolean).join("\n").slice(0, 1800);
     this.issues.unshift({ time: new Date().toISOString(), version: this.version, operation, detail });
     this.issues = this.issues.slice(0, MAX_ENTRIES);
+    this.currentCount = Math.min(this.issues.length, this.currentCount + 1);
     try { this.app.saveLocalStorage(STORAGE_KEY, this.issues); }
     catch { /* Logging must never stop the reader. */ }
   }
@@ -44,11 +46,17 @@ export class ReaderDiagnostics {
     const modal = new Modal(this.app);
     modal.setTitle(t("阅读器诊断"));
     modal.contentEl.createEl("p", { text: t("这里显示本机记录的最近错误，日志不会同步。") });
-    const log = this.issues.map((issue) => `[${issue.time}] Pager HZ ${issue.version} · ${issue.operation}\n${issue.detail}`).join("\n\n");
-    modal.contentEl.createEl("pre", { cls: "pager-reader-diagnostics", text: log || t("没有记录到错误") });
+    const entries = this.issues.map((issue) => `[${issue.time}] Pager HZ ${issue.version} · ${issue.operation}\n${issue.detail}`);
+    const current = entries.slice(0, this.currentCount).join("\n\n") || t("没有记录到错误");
+    const previous = entries.slice(this.currentCount).join("\n\n");
+    const log = [
+      t("本次启动 · Pager HZ {0}", this.version), current,
+      ...(previous ? [t("历史记录"), previous] : []),
+    ].join("\n\n");
+    modal.contentEl.createEl("pre", { cls: "pager-reader-diagnostics", text: log });
     const actions = modal.contentEl.createDiv("pdf-pager-confirm-actions");
     const copy = actions.createEl("button", { text: t("复制诊断日志"), attr: { type: "button" } });
-    copy.disabled = !log;
+    copy.disabled = !entries.length;
     copy.addEventListener("click", () => {
       void Promise.resolve().then(() => navigator.clipboard.writeText(log)).then(() => {
         new Notice(t("已复制诊断日志"));

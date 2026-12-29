@@ -108,7 +108,7 @@ Object.assign((window as unknown as { harness: object }).harness, {
     ui.update(12, 100, state);
     (window as unknown as { unmountPdf: () => void }).unmountPdf = () => { ui.destroy(); native.contentEl.remove(); };
   },
-  async mountPdfWithDeferredSibling() {
+  async mountPdfWithDeferredSibling(mode: "normal" | "missing" | "throwing" | "retry" = "normal") {
     Platform.isMobile = true;
     document.body.classList.add("is-mobile");
     view.contentEl.remove();
@@ -133,17 +133,26 @@ Object.assign((window as unknown as { harness: object }).harness, {
       getViewType: () => "pdf",
       viewer: { child: { pdfViewer: { pdfViewer: viewer, eventBus: { on() {}, off() {} } } } },
     });
+    if (mode === "missing") Object.assign(native, { addAction: undefined });
+    if (mode === "throwing") Object.assign(native, { addAction() { throw Error("Header unavailable"); } });
+    let retry = mode === "retry";
+    let layoutReady: () => void = () => {};
     const appWithPdf = {
       ...app,
       workspace: {
         ...app.workspace,
-        getLeavesOfType: (type: string) => type === "pdf" ? [unopened, { view: native }] : [],
+        getLeavesOfType: (type: string) => {
+          if (retry) { retry = false; throw Error("Pending layout"); }
+          return type === "pdf" ? [unopened, { view: native }] : [];
+        },
         getActiveViewOfType: (type: typeof FileView) => type === FileView ? native : null,
-        onLayoutReady: (callback: () => void) => callback(),
+        onLayoutReady: (callback: () => void) => { layoutReady = callback; },
       },
     };
     const instance = new PdfPagerPlugin(appWithPdf as never, { id: "pdf-pager-hz", version: "test" } as never);
     await instance.onload();
+    layoutReady();
+    (window as unknown as { unmountPdf: () => void }).unmountPdf = () => { instance.onunload(); instance.unload(); };
     return {
       tapPaging: instance.getPdfPagerSettings().pdfTapPaging,
       unopenedControls: unopened.view.containerEl.childElementCount,
