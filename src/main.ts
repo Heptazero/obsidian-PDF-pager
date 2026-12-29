@@ -1,3 +1,4 @@
+import { enterReaderFocus } from "./reader-controls";
 import { DeviceStore } from "./device-preferences";
 import { NoteLinks } from "./note-links";
 import { ReaderDiagnostics } from "./reader-diagnostics";
@@ -740,7 +741,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
 
   openSettings(): void { openPagerSettings(this.app, this.manifest.id); }
   private sessions = new Map<FileView, PagerSession>();
-  private focusDocuments = new Set<Document>();
+  private readerFocus?: { document: Document; release: () => void };
   private data!: SharedSettings;
   private device!: DeviceStore;
   private links!: NoteLinks;
@@ -948,15 +949,13 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   }
 
   syncFocusMode(): void {
-    for (const document of this.focusDocuments) document.body.classList.remove("pdf-pager-focus-mode");
-    this.focusDocuments.clear();
     const active = this.activeSession() ?? this.app.workspace.getActiveViewOfType(EpubReaderView);
     for (const session of this.sessions.values()) session.applyFocusMode(session === active && session.isFocusModeEnabled());
     for (const view of this.epubViews()) view.applyFocusMode(view === active && view.isFocusModeEnabled());
-    if (!active?.isFocusModeEnabled()) return;
-    const document = active.focusDocument();
-    document.body.classList.add("pdf-pager-focus-mode");
-    this.focusDocuments.add(document);
+    const document = active?.isFocusModeEnabled() ? active.focusDocument() : undefined;
+    if (document === this.readerFocus?.document) return;
+    this.readerFocus?.release();
+    this.readerFocus = document ? { document, release: enterReaderFocus(document) } : undefined;
   }
 
   private async flushReading(): Promise<void> {
@@ -1230,7 +1229,7 @@ export default class PdfPagerPlugin extends Plugin implements PdfPagerSettingsCo
   onunload(): void {
     for (const session of this.sessions.values()) session.dispose();
     this.sessions.clear();
-    for (const document of this.focusDocuments) document.body.classList.remove("pdf-pager-focus-mode");
-    this.focusDocuments.clear();
+    this.readerFocus?.release();
+    this.readerFocus = undefined;
   }
 }

@@ -1,6 +1,50 @@
 import { t } from "./i18n.ts";
 import { setIcon, type Component, type Workspace } from "obsidian";
 
+// Obsidian 1.16+ mirrors this body state into the native phone navigation
+// layer. The old WebView controls still use the scoped focus CSS.
+const NATIVE_PHONE = ".has-native-chrome.is-phone:not(.has-native-bar)";
+const HIDDEN_NAV = "is-hidden-nav";
+
+export function enterReaderFocus(document: Document): () => void {
+  const body = document.body;
+  let addedHiddenNav = false;
+  const releaseNav = () => {
+    if (addedHiddenNav) body.classList.remove(HIDDEN_NAV);
+    addedHiddenNav = false;
+  };
+  const sync = () => {
+    if (!body.matches(NATIVE_PHONE)) {
+      releaseNav();
+    } else if (!body.classList.contains(HIDDEN_NAV)) {
+      body.classList.add(HIDDEN_NAV);
+      addedHiddenNav = true;
+    }
+  };
+  body.classList.add("pdf-pager-focus-mode");
+  sync();
+  // Obsidian can restore navigation on a tap or a keyboard transition.
+  const observer = new MutationObserver(sync);
+  observer.observe(body, { attributes: true, attributeFilter: ["class"] });
+  return () => {
+    observer.disconnect();
+    releaseNav();
+    body.classList.remove("pdf-pager-focus-mode");
+  };
+}
+
+function nativeOverlap(document: Document, bottom: number): number {
+  const body = document.body;
+  const view = document.defaultView;
+  if (!view || !body.matches(NATIVE_PHONE) || body.classList.contains(HIDDEN_NAV)) return 0;
+  const value = view.getComputedStyle(body).getPropertyValue("--native-toolbar-clearance").trim();
+  // The native bridge supplies pixels after layout. Use the host's fallback
+  // while waiting, and subtract any space already reserved outside the pane.
+  const height = value.endsWith("px") ? Number.parseFloat(value) : NaN;
+  const clearance = Number.isFinite(height) ? height : 76;
+  return Math.max(0, clearance - Math.max(0, view.innerHeight - bottom));
+}
+
 export function watchReaderToolbar(lifetime: Component, host: HTMLElement, workspace: Workspace, epubPane?: HTMLElement): void {
   const document = host.ownerDocument;
   const selector = ".mobile-navbar, .mobile-toolbar";
@@ -52,7 +96,7 @@ export function watchReaderToolbar(lifetime: Component, host: HTMLElement, works
       dragTop = top;
       host.setCssProps({ "--pager-drag-min-top": `max(0px, calc(env(safe-area-inset-top, 0px) - ${top}px))` });
     }
-    let covered = 0;
+    let covered = nativeOverlap(document, bounds.bottom);
     for (const bar of bars ?? []) {
       const rect = bar.getBoundingClientRect();
       const style = getComputedStyle(bar);

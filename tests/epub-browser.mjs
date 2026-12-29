@@ -35,6 +35,55 @@ try {
   const errors = [];
   const externalRequests = [];
   const origin = `http://127.0.0.1:${server.address().port}`;
+  // Native bars are outside the DOM in Obsidian 1.16. The host reads body state.
+  const phone = await browser.newPage({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true });
+  phone.on("pageerror", (error) => errors.push(error.message));
+  await phone.goto(origin);
+  await phone.evaluate(async () => {
+    const h = window.harness;
+    h.mobile();
+    document.body.classList.add("is-phone", "has-native-chrome");
+    document.body.style.setProperty("--native-toolbar-clearance", "76px");
+    const plugin = await h.initializePlugin();
+    plugin.app.workspace.getLeavesOfType = type => type === h.view.getViewType() ? [{ view: h.view }] : [];
+    h.view.plugin.syncFocusMode = () => plugin.syncFocusMode();
+    h.view.contentEl.style.height = "100%";
+    await h.open();
+  });
+  await phone.waitForFunction(() => window.harness.view.ready && !window.harness.view.reformatting);
+  const nativeViewport = phone.locator(".epub-pager-viewport");
+  const bottom = locator => locator.evaluate(el => el.getBoundingClientRect().bottom);
+  const hiddenNav = page => page.evaluate(() => document.body.classList.contains("is-hidden-nav"));
+  await phone.getByLabel("展开阅读设置", { exact: true }).tap();
+  assert.ok(await bottom(phone.locator(".epub-pager-panel")) <= 776, "native buttons must not obscure fonts");
+  await phone.getByLabel("进入专注模式", { exact: true }).tap();
+  assert.equal(await hiddenNav(phone), true);
+  await phone.waitForFunction(() => document.querySelector(".epub-pager-viewport").getBoundingClientRect().bottom === 852);
+  await phone.evaluate(() => document.body.classList.remove("is-hidden-nav"));
+  assert.equal(await hiddenNav(phone), true, "a native tap cannot reveal controls over focus mode");
+  await phone.evaluate(() => window.harness.pause());
+  assert.equal(await hiddenNav(phone), false, "leaving the reader restores navigation");
+  await phone.evaluate(() => window.harness.resume());
+  assert.equal(await hiddenNav(phone), true);
+  await phone.setViewportSize({ width: 852, height: 393 });
+  await phone.waitForFunction(() => document.querySelector(".epub-pager-viewport").getBoundingClientRect().bottom === 393);
+  await phone.getByLabel("退出专注模式", { exact: true }).tap();
+  assert.equal(await hiddenNav(phone), false);
+  await phone.waitForFunction(() => document.querySelector(".epub-pager-viewport").getBoundingClientRect().bottom === 317);
+  await phone.evaluate(() => {
+    document.body.style.setProperty("--native-toolbar-clearance", "60px");
+    document.querySelector("#host").style.height = "373px";
+  });
+  await phone.waitForFunction(() => document.querySelector(".epub-pager-viewport").getBoundingClientRect().bottom === 333);
+  await phone.evaluate(() => document.body.classList.add("is-hidden-nav"));
+  await phone.getByLabel("进入专注模式", { exact: true }).tap();
+  await phone.getByLabel("退出专注模式", { exact: true }).tap();
+  assert.equal(await hiddenNav(phone), true, "leave an already hidden native bar alone");
+  await phone.evaluate(() => document.body.classList.remove("has-native-chrome", "is-hidden-nav"));
+  await phone.getByLabel("进入专注模式", { exact: true }).tap();
+  assert.equal(await hiddenNav(phone), false, "legacy controls stay on the CSS path");
+  assert.equal(await bottom(nativeViewport), 373);
+  await phone.close();
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (["http:", "https:"].includes(url.protocol) && url.origin !== origin) externalRequests.push(url.href);
@@ -638,7 +687,19 @@ try {
     assert.deepEqual(issues.map((issue) => issue.operation),
       mode === "throwing" ? ["添加 PDF 标题栏按钮"] : mode === "retry" ? ["恢复阅读标签页"] : []);
     assert.deepEqual(await mobilePdf.evaluate(() => window.notices), []);
+    if (mode === "normal") {
+      await mobilePdf.evaluate(() => {
+        document.body.classList.add("is-phone", "has-native-chrome");
+        document.body.style.setProperty("--native-toolbar-clearance", "80px");
+      });
+      await mobilePdf.waitForFunction(() => document.querySelector(".pager-reader-viewport").getBoundingClientRect().bottom === 764);
+      await railOnPdf.locator(".pager-reader-status").tap();
+      await mobilePdf.getByLabel("进入专注模式", { exact: true }).tap();
+      assert.equal(await hiddenNav(mobilePdf), true);
+      await mobilePdf.waitForFunction(() => document.querySelector(".pager-reader-viewport").getBoundingClientRect().bottom === 844);
+    }
     await mobilePdf.evaluate(() => window.unmountPdf());
+    assert.equal(await hiddenNav(mobilePdf), false, "plugin unload releases native buttons");
     assert.equal(await railOnPdf.count(), 0);
     await mobilePdf.close();
   }
